@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="auto">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src {{cspSource}} data:; style-src {{cspSource}} 'unsafe-inline'; script-src 'nonce-{{nonce}}'; font-src {{cspSource}}; connect-src 'none'; base-uri 'none'; form-action 'none';">
+  <title>Embedded Map Viewer</title>
+  <link rel="stylesheet" href="{{styleUri}}">
+</head>
+<body class="vscode-body">
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <img id="brand-icon" class="brand-icon" src="{{iconUri}}" alt="" width="30" height="30">
+        <div class="brand-copy">
+          <div class="brand-title">Embedded Map Viewer</div>
+          <div id="doc-title" class="brand-subtitle">Waiting for a map file…</div>
+        </div>
+      </div>
+      <div class="top-actions" role="toolbar" aria-label="View options">
+        <div class="segmented" id="layout-modes" role="group" aria-label="Layout mode">
+          <button type="button" data-layout="integrated" class="seg-btn active" title="Integrated view">Integrated</button>
+          <button type="button" data-layout="space" class="seg-btn" title="Space-first view">Space first</button>
+          <button type="button" data-layout="compact" class="seg-btn" title="Compact split view">Compact</button>
+        </div>
+        <button type="button" id="btn-theme" class="icon-btn" title="Cycle theme: auto / light / dark" aria-label="Cycle theme">◐</button>
+        <button type="button" id="btn-pattern" class="icon-btn" title="Color-vision pattern: off / 45° / 135°" aria-label="Color-vision pattern">▨</button>
+        <button type="button" id="btn-refresh" class="icon-btn" title="Reparse this map" aria-label="Refresh">↻</button>
+        <button type="button" id="btn-text" class="icon-btn" title="View original text" aria-label="View original text">≡</button>
+        <button type="button" id="btn-settings" class="icon-btn" title="Open extension settings" aria-label="Open settings">⚙</button>
+        <button type="button" id="btn-export" class="text-btn" title="Export the current table as UTF-8 BOM CSV">Export CSV</button>
+      </div>
+    </header>
+
+    <nav id="filterbar" class="filterbar" aria-label="Global filters">
+      <label class="filter-item" title="Active map">
+        <span class="filter-label">Map</span>
+        <select id="doc-select" class="control select-control"></select>
+      </label>
+      <div class="filter-item" title="Spatial hierarchy shape">
+        <span class="filter-label">Shape</span>
+        <div class="segmented" id="shape-modes" role="group" aria-label="Hierarchy shape">
+          <button type="button" data-shape="treemap" class="seg-btn active" title="Treemap">Treemap</button>
+          <button type="button" data-shape="icicle" class="seg-btn" title="Icicle">Icicle</button>
+          <button type="button" data-shape="tree" class="seg-btn" title="Tree list">Tree</button>
+        </div>
+      </div>
+      <label class="filter-item" title="Group modules by logical layer, source directory, execution region or object">
+        <span class="filter-label">Group</span>
+        <select id="group-select" class="control select-control">
+          <option value="logical">Logical layer</option>
+          <option value="source">Source directory</option>
+          <option value="region">Execution region</option>
+          <option value="flat">All .o files</option>
+        </select>
+      </label>
+      <label class="filter-item" title="Sort every ranking and list">
+        <span class="filter-label">Sort</span>
+        <select id="sort-select" class="control select-control">
+          <option value="metric-desc">Current metric ↓</option>
+          <option value="metric-asc">Current metric ↑</option>
+          <option value="rom-desc">ROM ↓</option>
+          <option value="ram-desc">RAM ↓</option>
+          <option value="address-asc">Physical address ↑</option>
+          <option value="name-asc">Name A→Z</option>
+          <option value="sections-desc">Sections ↓</option>
+          <option value="removed-desc">Removed bytes ↓</option>
+          <option value="delta-desc">Δ vs baseline ↓</option>
+        </select>
+      </label>
+      <label class="filter-item" title="Metric used by ranking, treemap and line chart">
+        <span class="filter-label">Metric</span>
+        <select id="metric-select" class="control select-control">
+          <option value="footprint">ROM + RAM</option>
+          <option value="rom">ROM</option>
+          <option value="ram">RAM</option>
+          <option value="flash">Flash only</option>
+          <option value="removed">Removed</option>
+        </select>
+      </label>
+      <label class="filter-item" title="Number of ranked modules">
+        <span class="filter-label">Top</span>
+        <select id="top-select" class="control select-control">
+          <option value="15">15</option>
+          <option value="25" selected>25</option>
+          <option value="50">50</option>
+          <option value="all">All</option>
+        </select>
+      </label>
+      <label class="filter-item search-item" title="Search modules, paths, symbols and section names">
+        <span class="filter-label">Search</span>
+        <span class="search-wrap">
+          <input id="search-input" class="control search-input" type="search" placeholder="Filter  /  to focus" autocomplete="off" spellcheck="false">
+          <button type="button" id="btn-clear-search" class="clear-btn" aria-label="Clear search">×</button>
+        </span>
+      </label>
+      <div class="filter-spacer"></div>
+      <div class="filter-note" id="filter-note"></div>
+    </nav>
+
+    <div id="context-strip" class="context-strip" aria-live="polite"></div>
+    <div id="error-banner" class="error-banner" role="alert" hidden></div>
+
+    <main id="main" class="main-grid">
+      <section id="overview-panel" class="panel overview-panel" aria-labelledby="overview-title">
+        <div class="panel-heading">
+          <div>
+            <h2 id="overview-title">Memory snapshot</h2>
+            <p class="panel-subtitle" id="overview-subtitle">Physical flash and SRAM context</p>
+          </div>
+          <span id="overview-badge" class="badge neutral">—</span>
+        </div>
+        <div id="summary-cards" class="summary-cards"></div>
+        <div class="composition-wrap">
+          <div class="comp-row">
+            <div class="comp-heading"><span>ROM composition</span><span id="rom-comp-total">—</span></div>
+            <div id="rom-composition" class="composition-bar" role="img" aria-label="ROM composition"></div>
+            <div id="rom-legend" class="legend"></div>
+          </div>
+          <div class="comp-row">
+            <div class="comp-heading"><span>RAM composition</span><span id="ram-comp-total">—</span></div>
+            <div id="ram-composition" class="composition-bar" role="img" aria-label="RAM composition"></div>
+            <div id="ram-legend" class="legend"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="flash-panel" class="panel flash-panel" aria-labelledby="flash-title">
+        <div class="panel-heading">
+          <div>
+            <h2 id="flash-title">Whole-chip flash</h2>
+            <p class="panel-subtitle" id="flash-subtitle">Physical address panorama and page fill</p>
+          </div>
+          <div class="panel-controls">
+            <label class="inline-control" title="Override flash capacity for this view">
+              <span>Flash</span>
+              <select id="flash-total-select" class="control mini-select"></select>
+            </label>
+            <label class="inline-control" title="Override flash page size for this view">
+              <span>Page</span>
+              <select id="page-size-select" class="control mini-select"></select>
+            </label>
+          </div>
+        </div>
+        <div id="flash-note" class="context-note"></div>
+        <div class="flash-ruler-wrap">
+          <div id="flash-ruler" class="ruler"></div>
+          <div id="flash-bar" class="flash-bar" role="img" aria-label="Physical flash map"></div>
+        </div>
+        <div id="flash-legend" class="legend"></div>
+        <div class="subheading">
+          <div>
+            <h3>Page / sector grid</h3>
+            <p class="panel-subtitle" id="page-summary">Hover a page for details; click to filter modules.</p>
+          </div>
+          <div class="panel-controls">
+            <button type="button" id="btn-page-filter-clear" class="text-btn subtle" hidden>Clear page filter</button>
+            <span id="page-heat-legend" class="heat-legend" aria-label="Page fill legend"></span>
+          </div>
+        </div>
+        <div id="page-grid" class="page-grid"></div>
+      </section>
+
+      <section id="sram-panel" class="panel sram-panel" aria-labelledby="sram-title">
+        <div class="panel-heading">
+          <div>
+            <h2 id="sram-title">SRAM</h2>
+            <p class="panel-subtitle" id="sram-subtitle">Execution-region footprint</p>
+          </div>
+          <span id="sram-badge" class="badge neutral">—</span>
+        </div>
+        <div id="sram-bar" class="sram-bar" role="img" aria-label="SRAM physical map"></div>
+        <div id="sram-legend" class="legend"></div>
+        <div class="sram-facts">
+          <div><span class="fact-label">Firmware</span><strong id="sram-used">—</strong></div>
+          <div><span class="fact-label">Free</span><strong id="sram-free">—</strong></div>
+          <div><span class="fact-label">Reserved</span><strong id="sram-reserved">—</strong></div>
+          <div><span class="fact-label">ramfunc</span><strong id="sram-ramfunc">—</strong></div>
+        </div>
+      </section>
+
+      <section id="regions-panel" class="panel regions-panel" aria-labelledby="regions-title">
+        <div class="panel-heading">
+          <div>
+            <h2 id="regions-title">Region water levels</h2>
+            <p class="panel-subtitle">Execution and load regions, with reserved slots kept neutral</p>
+          </div>
+        </div>
+        <div id="regions-list" class="regions-list"></div>
+      </section>
+
+      <section id="hierarchy-panel" class="panel hierarchy-panel" aria-labelledby="hierarchy-title">
+        <div class="panel-heading">
+          <div>
+            <h2 id="hierarchy-title">Space hierarchy</h2>
+            <p class="panel-subtitle" id="hierarchy-subtitle">Group → module → section / symbol</p>
+          </div>
+          <div class="panel-controls">
+            <button type="button" id="btn-hierarchy-up" class="text-btn subtle" title="Go up one level">↑ Up</button>
+            <button type="button" id="btn-hierarchy-reset" class="text-btn subtle" title="Reset drill-down">Reset</button>
+            <button type="button" id="btn-expand-all" class="text-btn subtle" title="Expand or collapse every tree node">Expand all</button>
+          </div>
+        </div>
+        <div id="breadcrumb" class="breadcrumb"></div>
+        <div id="hierarchy-legend" class="legend"></div>
+        <div id="hierarchy-view" class="hierarchy-view"></div>
+        <div id="tree-view" class="tree-view" hidden></div>
+      </section>
+
+      <section id="ranking-panel" class="panel ranking-panel" aria-labelledby="ranking-title">
+        <div class="panel-heading">
+          <div>
+            <h2 id="ranking-title">Ranking</h2>
+            <p class="panel-subtitle" id="ranking-subtitle">Horizontal stacked bars</p>
+          </div>
+          <div class="panel-controls">
+            <button type="button" id="btn-rank-zoom-out" class="icon-btn small" title="Zoom out">−</button>
+            <button type="button" id="btn-rank-zoom-in" class="icon-btn small" title="Zoom in">+</button>
+            <button type="button" id="btn-rank-zoom-reset" class="text-btn subtle" title="Reset zoom">100%</button>
+            <button type="button" id="btn-rank-table" class="text-btn subtle" title="Toggle table view">Table view</button>
+          </div>
+        </div>
+        <div id="ranking-chart" class="ranking-chart"></div>
+        <div id="ranking-table" class="ranking-table" hidden></div>
+      </section>
+
+      <section id="line-panel" class="panel line-panel" aria-labelledby="line-title">
+        <div class="panel-heading">
+          <div>
+            <h2 id="line-title">Single-axis chart</h2>
+            <p class="panel-subtitle" id="line-subtitle">Pareto, ranking or build trend — never a second Y axis</p>
+          </div>
+          <div class="panel-controls">
+            <label class="inline-control" title="Chart mode">
+              <span>Mode</span>
+              <select id="line-mode" class="control mini-select">
+                <option value="pareto">Pareto cumulative %</option>
+                <option value="ranking">Module bytes</option>
+                <option value="trend">Build trend</option>
+              </select>
+            </label>
+            <button type="button" id="btn-line-reset" class="text-btn subtle" title="Reset chart zoom">Reset</button>
+          </div>
+        </div>
+        <div id="line-chart" class="line-chart"></div>
+        <div id="line-legend" class="legend"></div>
+      </section>
+
+      <section id="table-panel" class="panel table-panel" aria-labelledby="table-title">
+        <div class="panel-heading">
+          <div>
+            <h2 id="table-title">Details</h2>
+            <p class="panel-subtitle" id="table-subtitle">Sortable tables and source navigation</p>
+          </div>
+          <div class="panel-controls">
+            <span id="table-count" class="table-count"></span>
+            <button type="button" id="btn-export-table" class="text-btn" title="Export the visible table as UTF-8 BOM CSV">Export table</button>
+          </div>
+        </div>
+        <div id="table-tabs" class="table-tabs" role="tablist" aria-label="Detail tables">
+          <button type="button" class="tab-btn active" data-table="modules" role="tab" aria-selected="true">Modules</button>
+          <button type="button" class="tab-btn" data-table="symbols" role="tab" aria-selected="false">Symbols</button>
+          <button type="button" class="tab-btn" data-table="sections" role="tab" aria-selected="false">Sections</button>
+          <button type="button" class="tab-btn" data-table="removed" role="tab" aria-selected="false">Removed</button>
+          <button type="button" class="tab-btn" data-table="diff" role="tab" aria-selected="false">Diff / workspace</button>
+        </div>
+        <div id="table-view" class="table-view"></div>
+      </section>
+    </main>
+
+    <footer class="status-footer">
+      <span id="footer-status">Ready.</span>
+      <span id="footer-build"></span>
+    </footer>
+  </div>
+
+  <div id="loading" class="loading-overlay">
+    <div class="loading-box">
+      <div class="spinner" aria-hidden="true"></div>
+      <div id="loading-text">Waiting for the extension host…</div>
+    </div>
+  </div>
+
+  <script nonce="{{nonce}}" src="{{domUri}}" defer></script>
+  <script nonce="{{nonce}}" src="{{parsersUri}}" defer></script>
+  <script nonce="{{nonce}}" src="{{sampleUri}}" defer></script>
+  <script nonce="{{nonce}}" src="{{flashMapUri}}" defer></script>
+  <script nonce="{{nonce}}" src="{{hierarchyUri}}" defer></script>
+  <script nonce="{{nonce}}" src="{{chartsUri}}" defer></script>
+  <script nonce="{{nonce}}" src="{{tableUri}}" defer></script>
+  <script nonce="{{nonce}}" src="{{appUri}}" defer></script>
+</body>
+</html>

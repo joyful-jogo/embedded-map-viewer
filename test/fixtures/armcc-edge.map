@@ -1,0 +1,88 @@
+Component: ARM Compiler 6.21 Tool: armlink
+
+Image component sizes
+
+      Code (inc. data)   RO Data    RW Data    ZI Data      Debug   Object Name
+       100         20         30         10         40          5   foo.o
+    ----------------------------------------------------------------------
+       100         20         30         10         40          5   Object Totals
+         0          0          0          0          0          0   (incl. Generated)
+
+       Code (inc. data)   RO Data    RW Data    ZI Data      Debug   Library Member Name
+        10          2          3          1          2          1   libc.a(memcpy.o)
+    ----------------------------------------------------------------------
+        10          2          3          1          2          1   Library Totals
+
+       Code (inc. data)   RO Data    RW Data    ZI Data      Debug   Library Name
+        10          2          3          1          2          1   libc.a
+    ----------------------------------------------------------------------
+       110         22         33         11         42          6   Grand Totals
+
+
+Memory Map of the image
+
+  Image Entry point : 0x08000009
+
+  Load Region LR_IROM1 (Base: 0x08000000, Size: 0x00000080, Max: 0x00020000, ABSOLUTE)
+
+    Execution Region ER_IROM1 (Exec base: 0x08000000, Load base: 0x08000000, Size: 0x00000064, Max: 0x00020000, ABSOLUTE)
+
+    Exec Addr    Load Addr    Size         Type   Attr      Idx    E Section Name        Object
+
+    0x08000000   0x08000000   0x00000064   Code   RO            1    * .text.foo          foo.o
+    0x08000064   0x08000064   0x0000001e   Data   RO            2    .rodata.foo          foo.o
+    0x08000082   0x00000000   0x00000004   PAD    RO            0    .pad                 PAD
+
+    Execution Region ER_RW (Exec base: 0x20000000, Load base: 0x08000084, Size: 0x0000002a, Max: 0x00001000, ABSOLUTE)
+
+    Exec Addr    Load Addr    Size         Type   Attr      Idx    E Section Name        Object
+
+    0x20000000   0x08000084   0x0000000a   Data   RW            3    .data.foo            foo.o
+    0x2000000a   0x0800008e   0x00000020   Code   RW            4    .text.startup        startup.o
+
+    Execution Region ER_RAMFUNC (Exec base: 0x20001000, Load base: 0x080000ae, Size: 0x00000010, Max: 0x00001000, ABSOLUTE)
+
+    Exec Addr    Load Addr    Size         Type   Attr      Idx    E Section Name        Object
+
+    0x20001000   0x080000ae   0x00000010   Code   RO            5    .ramfunc.foo         foo.o
+    0x20001010   0x080000be   0x00000008   Zero   ZI            6    .bss.fast            foo.o
+
+    Execution Region ER_ZI (Exec base: 0x20002000, Load base: 0x20002000, Size: 0x00000028, Max: 0x00005000, ABSOLUTE)
+
+    Exec Addr    Load Addr    Size         Type   Attr      Idx    E Section Name        Object
+
+    0x20002000   0x20002000   0x00000028   Zero   ZI            7    .bss.foo             foo.o
+
+    Execution Region ER_UNINIT (Exec base: 0x20007000, Load base: 0x20007000, Size: 0x00001000, Max: 0x00001000, UNINIT)
+
+    Exec Addr    Load Addr    Size         Type   Attr      Idx    E Section Name        Object
+
+    0x20007000   0x20007000   0x00001000   Zero   ZI            8    .noinit.ipc_slot     bsp.o
+
+
+Image Symbol Table
+
+    Local Symbols
+
+    Symbol Name                              Value     Ov Type        Size  Object(Section)
+
+    ..\Src\foo.c                              0x00000000   Number         0  foo.o ABSOLUTE
+    foo                                       0x08000000   Thumb Code    64  foo.o(.text.foo)
+    g_foo                                     0x20000000   Data          10  foo.o(.data.foo)
+
+    Global Symbols
+
+    Symbol Name                              Value     Ov Type        Size  Object(Section)
+
+    main                                      0x08000000   Thumb Code    64  foo.o(.text.foo)
+    memcpy                                    0x08000010   Thumb Code    10  libc.a(memcpy.o)
+
+Removing Unused input sections from the image.
+
+    Removing foo.o(.text.unused_foo), (24 bytes).
+    Removing libc.a(memcpy.o)(.text.memcpy_legacy), (8 bytes).
+    2 unused section(s) (total 32 bytes).
+
+      Total RO  Size (Code + RO Data)               143 (   0.14kB)
+      Total RW  Size (RW Data + ZI Data)             53 (   0.05kB)
+      Total ROM Size (Code + RO Data + RW Data)     154 (   0.15kB)

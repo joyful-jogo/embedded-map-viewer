@@ -1,0 +1,30 @@
+Memory Configuration
+
+Name             Origin             Length             Attributes
+FLASH            0x08000000         0x00020000         xr
+RAM              0x20000000         0x00008000         xrw
+*default*        0x00000000         0xffffffff
+
+Linker script and memory map
+
+LOAD build/firmware.elf
+                0x08000000                __flash_start = ORIGIN(FLASH)
+
+.text           0x08000000      0x00000100
+ *(.text*)
+ .text.main     0x08000000      0x00000080 build/main.o
+ .text.uart     0x08000080      0x00000080 build/uart.o
+
+.rodata        0x08000100       0x00000040
+ .rodata.main   0x08000100      0x00000020 build/main.o
+ .rodata.uart   0x08000120      0x00000020 build/uart.o
+
+.data          0x20000000       0x00000020
+ .data.main     0x20000000      0x00000020 build/main.o
+
+.bss           0x20000020       0x00000040
+ .bss.main      0x20000020      0x00000020 build/main.o
+ .bss.uart      0x20000040      0x00000020 build/uart.o
+
+.ramfunc       0x20000060       0x00000010
+ .ramfunc.uart  0x20000060      0x00000010 build/uart.o

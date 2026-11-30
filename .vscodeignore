@@ -1,0 +1,11 @@
+.git/**
+.vscode/**
+test/**
+node_modules/**
+dist/**
+*.vsix
+*.tmp
+package_vsix.ps1
+media/_preview*
+docs/_preview*
+.gitignore

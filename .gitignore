@@ -1,0 +1,13 @@
+node_modules/
+dist/
+*.vsix
+.vscode-test/
+.vscode-test-web/
+test/_*
+test/fixtures/_*
+media/_preview*
+docs/_preview*
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db

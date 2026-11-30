@@ -1,0 +1,259 @@
+{
+  "name": "embedded-map-viewer",
+  "displayName": "Embedded Map Viewer",
+  "description": "Offline, zero-dependency visual analyzer for ARMCC/ARMCLANG and GNU LD firmware map files: whole-chip flash map, page heatmap, treemap, icicle, charts, diff and source navigation.",
+  "version": "0.1.0",
+  "publisher": "embedded-tools",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "embedded",
+    "firmware",
+    "map file",
+    "memory",
+    "flash",
+    "sram",
+    "armcc",
+    "armclang",
+    "armlink",
+    "gcc",
+    "ld",
+    "stm32",
+    "gd32",
+    "nxp",
+    "nrf",
+    "cortex-m",
+    "size analysis"
+  ],
+  "icon": "resources/icon.png",
+  "galleryBanner": {
+    "color": "#1a1a19",
+    "theme": "dark"
+  },
+  "main": "./extension.js",
+  "preview": false,
+  "dependencies": {},
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "virtualWorkspaces": false,
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Map files are parsed locally and read-only. Source navigation only opens workspace files."
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/joyful-jogo/embedded-map-viewer.git"
+  },
+  "bugs": {
+    "url": "https://github.com/joyful-jogo/embedded-map-viewer/issues"
+  },
+  "homepage": "https://github.com/joyful-jogo/embedded-map-viewer#readme",
+  "activationEvents": [
+    "onCommand:embeddedMapViewer.open",
+    "onCommand:embeddedMapViewer.openSample",
+    "onCommand:embeddedMapViewer.openText",
+    "onCommand:embeddedMapViewer.compareWorkspace",
+    "onCommand:embeddedMapViewer.refresh",
+    "onCustomEditor:embeddedMapViewer.map"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "embeddedMapViewer.open",
+        "title": "Embedded Map Viewer: Open Visualization",
+        "category": "Embedded Map Viewer",
+        "icon": "$(graph)"
+      },
+      {
+        "command": "embeddedMapViewer.openSample",
+        "title": "Embedded Map Viewer: Open Built-in Demo",
+        "category": "Embedded Map Viewer",
+        "icon": "$(preview)"
+      },
+      {
+        "command": "embeddedMapViewer.openText",
+        "title": "Embedded Map Viewer: View Original Text",
+        "category": "Embedded Map Viewer",
+        "icon": "$(file-text)"
+      },
+      {
+        "command": "embeddedMapViewer.refresh",
+        "title": "Embedded Map Viewer: Refresh Analysis",
+        "category": "Embedded Map Viewer",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "embeddedMapViewer.compareWorkspace",
+        "title": "Embedded Map Viewer: Compare All Workspace Maps",
+        "category": "Embedded Map Viewer",
+        "icon": "$(files)"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "embeddedMapViewer.open",
+          "when": "resourceExtname == .map || resourceExtname == .ld || resourceExtname == .sct || resourceExtname == .log || resourceExtname == .csv || resourceExtname == .txt",
+          "group": "navigation@9"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "embeddedMapViewer.open",
+          "when": "resourceExtname == .map || resourceExtname == .ld || resourceExtname == .sct || resourceExtname == .log || resourceExtname == .csv || resourceExtname == .txt",
+          "group": "navigation@9"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "embeddedMapViewer.open",
+          "when": "resourceExtname == .map || resourceExtname == .ld || resourceExtname == .sct || resourceExtname == .log || resourceExtname == .csv || resourceExtname == .txt",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "embeddedMapViewer.openText",
+          "when": "editorLangId == plaintext || resourceExtname == .map"
+        }
+      ]
+    },
+    "customEditors": [
+      {
+        "viewType": "embeddedMapViewer.map",
+        "displayName": "Embedded Map Viewer",
+        "selector": [
+          {
+            "filenamePattern": "*.map"
+          }
+        ],
+        "priority": "option"
+      }
+    ],
+    "configuration": {
+      "title": "Embedded Map Viewer",
+      "properties": {
+        "embeddedMapViewer.flashTotalKB": {
+          "type": "number",
+          "default": 128,
+          "minimum": 1,
+          "maximum": 1048576,
+          "description": "Fallback flash capacity in KiB. A valid linker-script / map region, or the in-page selector, takes precedence when auto detection is enabled."
+        },
+        "embeddedMapViewer.flashBaseHex": {
+          "type": "string",
+          "default": "auto",
+          "pattern": "^(auto|0[xX][0-9a-fA-F]+)$",
+          "patternErrorMessage": "Use \"auto\" or a hexadecimal address such as 0x08000000.",
+          "description": "Flash base address. \"auto\" distinguishes 0x00000000 and 0x08000000 from the map or linker script."
+        },
+        "embeddedMapViewer.flashPageSizeBytes": {
+          "type": "number",
+          "default": 1024,
+          "enum": [
+            512,
+            1024,
+            2048,
+            4096,
+            8192,
+            16384
+          ],
+          "enumDescriptions": [
+            "512 bytes",
+            "1 KiB",
+            "2 KiB",
+            "4 KiB",
+            "8 KiB",
+            "16 KiB"
+          ],
+          "description": "Physical flash page / sector size used by the page heatmap."
+        },
+        "embeddedMapViewer.ramTotalKB": {
+          "type": "number",
+          "default": 32,
+          "minimum": 1,
+          "maximum": 1048576,
+          "description": "Fallback SRAM capacity in KiB. A valid linker-script / map region, or the in-page selector, takes precedence when auto detection is enabled."
+        },
+        "embeddedMapViewer.ramBaseHex": {
+          "type": "string",
+          "default": "0x20000000",
+          "pattern": "^0[xX][0-9a-fA-F]+$",
+          "patternErrorMessage": "Use a hexadecimal address such as 0x20000000.",
+          "description": "SRAM base address used by the physical SRAM and region views."
+        },
+        "embeddedMapViewer.customPartitions": {
+          "type": "array",
+          "default": [],
+          "description": "Optional user-defined flash partitions (bootloader, EEPROM/FEE, calibration, OTA, reserved slots). They are overlaid on the physical flash map.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "start",
+              "size"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Display name. Treated as untrusted text."
+              },
+              "start": {
+                "type": "string",
+                "description": "Absolute start address: hexadecimal (0x08000000) or decimal."
+              },
+              "size": {
+                "type": "string",
+                "description": "Partition size: bytes, 0x... hexadecimal, or K/M suffix (e.g. 16K, 1M)."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "bootloader",
+                  "eeprom",
+                  "calibration",
+                  "ota",
+                  "data",
+                  "reserved",
+                  "crc"
+                ],
+                "default": "data",
+                "description": "Semantic partition kind. reserved/crc never raises a tight-memory warning."
+              }
+            }
+          }
+        },
+        "embeddedMapViewer.autoDetectLinkerScripts": {
+          "type": "boolean",
+          "default": true,
+          "description": "Scan the current folder and workspace for .ld/.sct files and sibling .map files to infer memory sizes and combine bootloader/application images."
+        },
+        "embeddedMapViewer.statusBarEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show live flash / SRAM usage for the active .map file in the status bar."
+        },
+        "embeddedMapViewer.mergeSiblingMaps": {
+          "type": "boolean",
+          "default": true,
+          "description": "Overlay sibling .map files (for example bootloader and application) on the same physical flash address bar."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node test/run-tests.js",
+    "test:host": "node test/extension-smoke.js",
+    "package:vsix": "powershell -NoProfile -ExecutionPolicy Bypass -File ./package_vsix.ps1"
+  }
+}

@@ -1,0 +1,82 @@
+Component: ARM Compiler 6.21 Tool: armlink
+
+Image component sizes
+
+      Code (inc. data)   RO Data    RW Data    ZI Data      Debug   Object Name
+
+     256       24        320          0        512          0   boot_startup.o
+    1800      128        192          8       1024          0   boot_main.o
+    2400      180        128         16        512          0   boot_port.o
+    2080      144         96          0        256          0   boot_update.o
+    1400       96         64          0        128          0   boot_verify.o
+    ----------------------------------------------------------------------
+    7936      572        800         24       2432          0   Object Totals
+    7936      572        800         24       2432          0   Grand Totals
+
+Memory Map of the image
+
+  Load Region LR_BOOT (Base: 0x8000000, Size: 0x00002238, Max: 0x00004000, ABSOLUTE)
+
+    Execution Region ER_BOOT (Exec base: 0x8000000, Load base: 0x8000000, Size: 0x00002220, Max: 0x00004000, ABSOLUTE)
+
+    Exec Addr    Load Addr    Size         Type   Attr      Idx    E Section Name        Object
+
+    0x8000000   0x8000000   0x00000100   Code   RO       1    .text.boot_startup   boot_startup.o
+    0x8000100   0x8000100   0x00000140   Data   RO       2    .rodata.boot_startup boot_startup.o
+    0x8000240   0x8000240   0x00000708   Code   RO       3    .text.boot_main      boot_main.o
+    0x8000948   0x8000948   0x000000C0   Data   RO       4    .rodata.boot_main    boot_main.o
+    0x8000A08   0x8000A08   0x00000960   Code   RO       5    .text.boot_port      boot_port.o
+    0x8001368   0x8001368   0x00000080   Data   RO       6    .rodata.boot_port    boot_port.o
+    0x80013E8   0x80013E8   0x00000820   Code   RO       7    .text.boot_update    boot_update.o
+    0x8001C08   0x8001C08   0x00000060   Data   RO       8    .rodata.boot_update  boot_update.o
+    0x8001C68   0x8001C68   0x00000578   Code   RO       9    .text.boot_verify    boot_verify.o
+    0x80021E0   0x80021E0   0x00000040   Data   RO      10    .rodata.boot_verify  boot_verify.o
+
+    Execution Region ER_BOOT_RW (Exec base: 0x20000000, Load base: 0x8002220, Size: 0x00000018, Max: 0x00001000, ABSOLUTE)
+
+    Exec Addr    Load Addr    Size         Type   Attr      Idx    E Section Name        Object
+
+    0x20000000   0x8002220   0x00000008   Data   RW      11    .data.boot_main      boot_main.o
+    0x20000008   0x8002228   0x00000010   Data   RW      12    .data.boot_port      boot_port.o
+
+    Execution Region ER_BOOT_ZI (Exec base: 0x20000100, Load base: 0x20000100, Size: 0x00000980, Max: 0x00002000, ABSOLUTE)
+
+    Exec Addr    Load Addr    Size         Type   Attr      Idx    E Section Name        Object
+
+    0x20000100   0x20000100   0x00000200   Zero   ZI      13    .bss.boot_startup    boot_startup.o
+    0x20000300   0x20000300   0x00000400   Zero   ZI      14    .bss.boot_main       boot_main.o
+    0x20000700   0x20000700   0x00000200   Zero   ZI      15    .bss.boot_port       boot_port.o
+    0x20000900   0x20000900   0x00000100   Zero   ZI      16    .bss.boot_update     boot_update.o
+    0x20000A00   0x20000A00   0x00000080   Zero   ZI      17    .bss.boot_verify     boot_verify.o
+
+Image Symbol Table
+
+    Local Symbols
+
+    Symbol Name                              Value     Ov Type        Size  Object(Section)
+
+    ..\Boot\Src\boot_startup.s                        0x00000000   Number         0  boot_startup.o ABSOLUTE
+    ..\Boot\Src\boot_main.c                           0x00000000   Number         0  boot_main.o ABSOLUTE
+    ..\Boot\Src\boot_port.c                           0x00000000   Number         0  boot_port.o ABSOLUTE
+    ..\Boot\Src\boot_update.c                         0x00000000   Number         0  boot_update.o ABSOLUTE
+    ..\Boot\Src\boot_verify.c                         0x00000000   Number         0  boot_verify.o ABSOLUTE
+
+    boot_boot_startup                                 0x8000000   Thumb Code    32  boot_startup.o(.text.boot_startup)
+    boot_boot_main                                    0x8000240   Thumb Code    32  boot_main.o(.text.boot_main)
+    boot_boot_port                                    0x8000A08   Thumb Code    32  boot_port.o(.text.boot_port)
+    boot_boot_update                                  0x80013E8   Thumb Code    32  boot_update.o(.text.boot_update)
+    boot_boot_verify                                  0x8001C68   Thumb Code    32  boot_verify.o(.text.boot_verify)
+
+    Global Symbols
+
+    Symbol Name                              Value     Ov Type        Size  Object(Section)
+
+    boot_main                                         0x8000000   Thumb Code    48  boot_main.o(.text.boot_main)
+
+Removing Unused input sections from the image.
+
+    Removing boot_port.o(.text.boot_port_legacy), (116 bytes).
+
+      Total RO  Size (Code + RO Data)                   8736
+      Total RW  Size (RW Data + ZI Data)                2456
+      Total ROM Size (Code + RO Data + RW Data)         8760
