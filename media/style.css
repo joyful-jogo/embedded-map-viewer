@@ -1935,6 +1935,107 @@ table.data-table {
   }
 }
 
+/* Visual preview: quieter dashboard chrome, with data colors kept intact. */
+.app-shell {
+  --frame-line: color-mix(in srgb, var(--border) 72%, transparent);
+  --accent-wash: color-mix(in srgb, var(--series-1) 8%, var(--surface));
+  --panel-wash: color-mix(in srgb, var(--surface) 78%, var(--bg));
+}
+
+.topbar {
+  padding-block: 11px;
+  border-bottom-color: var(--frame-line);
+}
+
+.brand-title {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.brand-subtitle {
+  margin-top: 2px;
+}
+
+.filterbar,
+.panel-nav {
+  border-bottom-color: var(--frame-line);
+}
+
+.panel-nav {
+  gap: 6px;
+  padding-block: 5px;
+  background: var(--panel-wash);
+}
+
+.panel-nav-label {
+  margin-inline-end: 2px;
+  color: var(--muted);
+}
+
+.panel-nav-button {
+  padding-inline: 10px;
+  border-radius: 999px;
+}
+
+.panel-nav-button:hover,
+.panel-nav-button:focus-visible {
+  background: var(--accent-wash);
+  border-color: var(--frame-line);
+}
+
+.panel {
+  border-color: var(--frame-line);
+  border-radius: 10px;
+}
+
+.panel-heading h2 {
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+
+.panel-subtitle,
+.overview-panel .stat-meta {
+  color: var(--muted);
+}
+
+.overview-panel {
+  background: var(--surface);
+}
+
+.overview-panel .stat-card {
+  border-color: var(--frame-line);
+  border-radius: 8px;
+  background: var(--panel-wash);
+  padding: 9px 10px;
+}
+
+.overview-panel .stat-card:nth-child(-n+2) {
+  background: var(--surface);
+  border-inline-start-color: var(--series-1);
+}
+
+.overview-panel .stat-card:nth-child(2) {
+  --accent-wash: color-mix(in srgb, var(--series-7) 9%, var(--surface));
+  border-inline-start-color: var(--series-7);
+}
+
+.overview-panel .stat-card.stat-tight:nth-child(-n+2) {
+  border-color: var(--tight);
+  background: var(--tight-bg);
+}
+
+.overview-panel .stat-value {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+}
+
+@media (forced-colors: active) {
+  .panel, .overview-panel .stat-card {
+    border-color: CanvasText;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;
