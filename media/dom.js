@@ -188,12 +188,13 @@
   }
 
   function statusMeta(pct, reserved) {
-    if (reserved) return { tone: 'reserved', icon: '◆', label: '预留空槽 / 固定保留' };
+    var tr = EMV.i18n ? EMV.i18n.t : function (key) { return key; };
+    if (reserved) return { tone: 'reserved', icon: '◆', label: tr('Reserved / fixed') };
     var tone = statusTone(pct);
-    if (tone === 'tight') return { tone: tone, icon: '▲', label: '紧张' };
-    if (tone === 'high') return { tone: tone, icon: '▲', label: '偏高' };
-    if (tone === 'watch') return { tone: tone, icon: '●', label: '关注' };
-    return { tone: 'good', icon: '✓', label: '充裕' };
+    if (tone === 'tight') return { tone: tone, icon: '▲', label: tr('Critical') };
+    if (tone === 'high') return { tone: tone, icon: '▲', label: tr('High') };
+    if (tone === 'watch') return { tone: tone, icon: '●', label: tr('Watch') };
+    return { tone: 'good', icon: '✓', label: tr('Healthy') };
   }
 
   function setAttrs(node, attrs) {

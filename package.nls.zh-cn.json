@@ -1,0 +1,7 @@
+{
+  "command.open": "打开可视化",
+  "command.openSample": "打开内置演示",
+  "command.openText": "查看原始文本",
+  "command.refresh": "刷新分析",
+  "command.compareWorkspace": "对比工作区内所有 Map 文件"
+}

@@ -732,6 +732,8 @@ function getWebviewHtml(webview, extensionRoot) {
     cspSource: webview.cspSource,
     nonce,
     styleUri: media('style.css'),
+    locale: /^zh(?:[-_]|$)/i.test(vscode.env && vscode.env.language || '') ? 'zh-cn' : 'en',
+    languageScriptUri: media('i18n.js'),
     domUri: media('dom.js'),
     parsersUri: media('parsers.js'),
     sampleUri: media('sample-data.js'),
@@ -805,6 +807,7 @@ class ViewerController {
           workspaceCompare: reason === 'initial' || reason === 'workspace-compare' ? this.options.workspaceCompare : null
         });
       }
+      if (this.disposed) return;
       payload.reason = reason || payload.reason;
       if ((reason === 'save' || reason === 'edit') && this.lastText !== null &&
           payload.documents[0] && payload.documents[0].text === this.lastText) {
@@ -815,6 +818,7 @@ class ViewerController {
       if (this.ready) this.panel.webview.postMessage({ type: 'init', payload });
       scheduleStatusUpdate();
     } catch (error) {
+      if (this.disposed) return;
       output.appendLine('[load] ' + error.message);
       if (this.ready) this.panel.webview.postMessage({ type: 'fatal', message: error.message });
       if (reason === 'initial') vscode.window.showErrorMessage('Embedded Map Viewer: ' + error.message);
@@ -911,7 +915,8 @@ class DashboardPanel {
     options = options || {};
     if (DashboardPanel.current) {
       const existing = DashboardPanel.current;
-      if (!!options.demo !== !!existing.demo) {
+      const sameUri = uri ? existing.uri && existing.uri.toString() === uri.toString() : !existing.uri;
+      if (!!options.demo !== !!existing.demo || !sameUri) {
         existing.panel.dispose();
         DashboardPanel.current = null;
       } else {

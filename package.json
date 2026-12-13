@@ -2,7 +2,7 @@
   "name": "embedded-map-viewer",
   "displayName": "Embedded Map Viewer",
   "description": "Offline, zero-dependency visual analyzer for ARMCC/ARMCLANG and GNU LD firmware map files: whole-chip flash map, page heatmap, treemap, icicle, charts, diff and source navigation.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "embedded-tools",
   "license": "MIT",
   "engines": {
@@ -69,31 +69,31 @@
     "commands": [
       {
         "command": "embeddedMapViewer.open",
-        "title": "Embedded Map Viewer: Open Visualization",
+        "title": "%command.open%",
         "category": "Embedded Map Viewer",
         "icon": "$(graph)"
       },
       {
         "command": "embeddedMapViewer.openSample",
-        "title": "Embedded Map Viewer: Open Built-in Demo",
+        "title": "%command.openSample%",
         "category": "Embedded Map Viewer",
         "icon": "$(preview)"
       },
       {
         "command": "embeddedMapViewer.openText",
-        "title": "Embedded Map Viewer: View Original Text",
+        "title": "%command.openText%",
         "category": "Embedded Map Viewer",
         "icon": "$(file-text)"
       },
       {
         "command": "embeddedMapViewer.refresh",
-        "title": "Embedded Map Viewer: Refresh Analysis",
+        "title": "%command.refresh%",
         "category": "Embedded Map Viewer",
         "icon": "$(refresh)"
       },
       {
         "command": "embeddedMapViewer.compareWorkspace",
-        "title": "Embedded Map Viewer: Compare All Workspace Maps",
+        "title": "%command.compareWorkspace%",
         "category": "Embedded Map Viewer",
         "icon": "$(files)"
       }

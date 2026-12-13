@@ -282,6 +282,30 @@ test('Text fallback does not throw on arbitrary notes', () => {
   assert.ok(analysis.warnings.length > 0);
 });
 
+test('Region alerts: exclude fixed reservations, missing limits, and healthy regions', () => {
+  const regions = [
+    { name: 'fixed', reserved: true, size: 100, max: 100 },
+    { name: 'unknown', size: 100, max: 0 },
+    { name: 'healthy', size: 84, max: 100 },
+    { name: 'at threshold', size: 85, max: 100 },
+    { name: 'full', size: 100, max: 100 },
+    { name: 'over', size: 110, max: 100 }
+  ];
+  const alerts = EMV.flashMap.findRegionAlerts(regions);
+  assert.deepStrictEqual(alerts.map((entry) => entry.region.name), ['over', 'full', 'at threshold']);
+  assert.deepStrictEqual(alerts.map((entry) => entry.headroom), [-10, 0, 15]);
+  assert.strictEqual(alerts[0].index, 5);
+  assert.deepStrictEqual(EMV.flashMap.findRegionAlerts(regions.slice(0, 3)), []);
+});
+
+test('Region alerts: the demo flags ER_ZI without counting UNINIT', () => {
+  const analysis = EMV.parseMap(EMV.getSampleMap().text, { name: 'Application.map' });
+  const alerts = EMV.flashMap.findRegionAlerts(analysis.regions);
+  assert.strictEqual(alerts[0].region.name, 'ER_ZI');
+  assert.ok(Math.abs(alerts[0].percent - 93.2) < 0.1);
+  assert.ok(alerts.every((entry) => !entry.region.reserved));
+});
+
 if (failed) {
   console.error('\n' + failed + ' test(s) failed, ' + passed + ' passed.');
   process.exit(1);

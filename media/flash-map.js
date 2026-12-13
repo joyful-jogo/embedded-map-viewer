@@ -6,6 +6,7 @@
   'use strict';
   var EMV = root.EMV || (root.EMV = {});
   var D = null;
+  function tr(key, params) { return EMV.i18n ? EMV.i18n.t(key, params) : key; }
 
   var CATEGORIES = {
     bootloader: { label: 'Bootloader', color: 'var(--series-2)', ink: 'dark' },
@@ -607,6 +608,48 @@
   /* Regions and composition                                                */
   /* ---------------------------------------------------------------------- */
 
+  function findRegionAlerts(regions) {
+    return regions.map(function (region, index) {
+      var max = Number(region.max);
+      var used = Number(region.size);
+      if (region.reserved || !Number.isFinite(max) || max <= 0 ||
+          !Number.isFinite(used) || used < 0) return null;
+      var percent = used / max * 100;
+      if (!Number.isFinite(percent) || percent < 85) return null;
+      return { region: region, index: index, percent: percent, headroom: max - used };
+    }).filter(Boolean).sort(function (a, b) {
+      return b.percent - a.percent || a.headroom - b.headroom || a.index - b.index;
+    });
+  }
+
+  function renderRegionAlert(alerts) {
+    var button = dom().$('region-alert');
+    if (!button) return;
+    var alert = alerts[0];
+    button.hidden = !alert;
+    if (!alert) {
+      button.onclick = null;
+      button.removeAttribute('aria-controls');
+      return;
+    }
+    var targetId = 'memory-region-' + alert.index;
+    var room = dom().fmtBytes(Math.abs(alert.headroom));
+    var caption = tr(alert.headroom < 0 ? '{pct} used · over by {bytes}' : '{pct} used · {free} remaining', {
+      pct: dom().fmtPct(alert.percent), bytes: room, free: room
+    });
+    var extra = alerts.length > 1 ? tr(' · {count} more', { count: alerts.length - 1 }) : '';
+    button.dataset.tone = dom().statusMeta(alert.percent, false).tone;
+    button.setAttribute('aria-controls', targetId);
+    dom().$('region-alert-name').textContent = alert.region.name || tr('Unnamed region');
+    dom().$('region-alert-detail').textContent = caption + extra;
+    button.onclick = function () {
+      var card = dom().$(targetId);
+      if (!card) return;
+      card.focus({ preventScroll: true });
+      card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+  }
+
   function renderRegions(state) {
     var host = dom().$('regions-list');
     if (!host) return;
@@ -617,17 +660,20 @@
       if (analysis.memory.flash) regions.push({ name: analysis.memory.flash.name || 'FLASH', type: 'memory', base: analysis.memory.flash.base, size: analysis.totals.rom || 0, max: analysis.memory.flash.size || 0, reserved: false, inRam: false });
       if (analysis.memory.ram) regions.push({ name: analysis.memory.ram.name || 'SRAM', type: 'memory', base: analysis.memory.ram.base, size: analysis.totals.ramWithRamfunc || 0, max: analysis.memory.ram.size || 0, reserved: false, inRam: true });
     }
+    renderRegionAlert(findRegionAlerts(regions));
     if (!regions.length) {
-      host.appendChild(dom().create('div', 'empty-hint', 'No execution or load regions were found. GNU LD maps use memory regions instead.'));
+      host.appendChild(dom().create('div', 'empty-hint', tr('No execution or load regions were found. GNU LD maps use memory regions instead.')));
       return;
     }
-    regions.forEach(function (region) {
+    regions.forEach(function (region, index) {
       var max = region.max || 0;
       var used = region.size || 0;
       var pct = max ? Math.min(999, used / max * 100) : 0;
       var reserved = !!region.reserved;
       var meta = dom().statusMeta(pct, reserved);
       var card = dom().create('div', 'region-card');
+      card.id = 'memory-region-' + index;
+      card.tabIndex = -1;
       var head = dom().create('div', 'region-head');
       var name = dom().create('div', 'region-name', region.name || 'region');
       var badge = dom().create('span', 'badge ' + meta.tone, meta.icon + ' ' + meta.label);
@@ -644,9 +690,9 @@
       meter.appendChild(fill);
       card.appendChild(meter);
       var metaLine = dom().create('div', 'region-meta');
-      if (reserved) metaLine.textContent = '预留空槽 / 固定保留 — not reported as a tight-memory alert';
-      else if (!max) metaLine.textContent = 'No maximum size in the map';
-      else metaLine.textContent = dom().fmtPct(pct) + ' used · ' + dom().fmtBytes(Math.max(0, max - used)) + ' headroom';
+      if (reserved) metaLine.textContent = tr('Fixed reservation (not reported as a tight-memory alert)');
+      else if (!max) metaLine.textContent = tr('No maximum size in the map');
+      else metaLine.textContent = tr('{pct} used · {free} headroom', { pct: dom().fmtPct(pct), free: dom().fmtBytes(Math.max(0, max - used)) });
       card.appendChild(metaLine);
       card.addEventListener('mousemove', function (event) {
         dom().showTip(event, region.name || 'Region', [
@@ -734,8 +780,8 @@
     var ramPct = context.ramTotal ? usage.ramUsed / context.ramTotal * 100 : 0;
     var reported = a && a.reported ? a.reported : {};
     var cards = [
-      { label: 'Flash used', value: dom().fmtBytes(usage.flashUsed), meta: dom().fmtPct(flashPct) + ' of ' + dom().fmtBytes(context.flashTotal), tone: flashPct >= 95 ? 'tight' : '' },
-      { label: 'SRAM used', value: dom().fmtBytes(usage.ramUsed), meta: dom().fmtPct(ramPct) + ' of ' + dom().fmtBytes(context.ramTotal), tone: ramPct >= 95 ? 'tight' : '' },
+      { label: 'Flash used', value: dom().fmtBytes(usage.flashUsed), meta: tr('{pct} of {total}', { pct: dom().fmtPct(flashPct), total: dom().fmtBytes(context.flashTotal) }), tone: flashPct >= 95 ? 'tight' : '' },
+      { label: 'SRAM used', value: dom().fmtBytes(usage.ramUsed), meta: tr('{pct} of {total}', { pct: dom().fmtPct(ramPct), total: dom().fmtBytes(context.ramTotal) }), tone: ramPct >= 95 ? 'tight' : '' },
       { label: 'ROM total', value: dom().fmtBytes(t.rom || 0), meta: 'Code + RO + RW' + (reported.rom ? ' · map ' + dom().fmtBytes(reported.rom) : ''), tone: '' },
       { label: 'RAM total', value: dom().fmtBytes(t.ramWithRamfunc || t.ram || 0), meta: 'RW + ZI + ramfunc' + (reported.rw ? ' · map ' + dom().fmtBytes(reported.rw) : ''), tone: '' },
       { label: 'ramfunc', value: dom().fmtBytes(t.ramfunc || 0), meta: 'RAM-executed code image', tone: '' },
@@ -743,9 +789,9 @@
     ];
     cards.forEach(function (card) {
       var node = dom().create('div', 'stat-card');
-      node.appendChild(dom().create('div', 'stat-label', card.label));
+      node.appendChild(dom().create('div', 'stat-label', tr(card.label)));
       node.appendChild(dom().create('div', 'stat-value', card.value));
-      node.appendChild(dom().create('div', 'stat-meta', card.meta));
+      node.appendChild(dom().create('div', 'stat-meta', tr(card.meta)));
       if (card.tone) node.classList.add('stat-' + card.tone);
       host.appendChild(node);
     });
@@ -754,10 +800,10 @@
       var pct = Math.max(flashPct, ramPct);
       var meta = dom().statusMeta(pct, false);
       badge.className = 'badge ' + meta.tone;
-      badge.textContent = meta.icon + ' ' + meta.label + ' · peak ' + dom().fmtPct(pct, 0);
+      badge.textContent = tr('{icon} {label} · peak {pct}', { icon: meta.icon, label: meta.label, pct: dom().fmtPct(pct, 0) });
     }
     var sub = dom().$('overview-subtitle');
-    if (sub) sub.textContent = a ? a.name + ' · ' + a.kind.toUpperCase() + ' · ' + (a.modules ? a.modules.length : 0) + ' objects' : 'Physical context';
+    if (sub) sub.textContent = a ? tr('{name} · {kind} · {count} objects', { name: a.name, kind: a.kind.toUpperCase(), count: a.modules ? a.modules.length : 0 }) : tr('Physical context');
     renderComposition(state);
   }
 
@@ -771,6 +817,7 @@
     renderPageGrid: renderPageGrid,
     renderSram: renderSram,
     renderRegions: renderRegions,
+    findRegionAlerts: findRegionAlerts,
     renderComposition: renderComposition
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

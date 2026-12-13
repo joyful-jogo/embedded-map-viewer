@@ -6,6 +6,7 @@
   'use strict';
   var EMV = root.EMV || (root.EMV = {});
   var D = null;
+  function tr(key, params) { return EMV.i18n ? EMV.i18n.t(key, params) : key; }
   function dom() {
     if (!D) D = EMV.dom;
     return D;
@@ -266,7 +267,7 @@
     });
 
     var countLabel = dom().$('table-count');
-    if (countLabel) countLabel.textContent = rows.length.toLocaleString('en-US') + ' rows';
+    if (countLabel) countLabel.textContent = tr('{count} rows', { count: rows.length.toLocaleString('en-US') });
     var subtitle = dom().$('table-subtitle');
     if (subtitle) {
       if (table === 'workspace') subtitle.textContent = 'Workspace .map summaries, Δ ROM against the previous row';
@@ -289,7 +290,7 @@
       return;
     }
     if (!rows.length) {
-      host.appendChild(dom().create('div', 'empty-hint', 'No rows match the current search or page filter.'));
+      host.appendChild(dom().create('div', 'empty-hint', tr('No rows match the current search or page filter.')));
       return;
     }
     var tableNode = dom().create('table', 'data-table');
@@ -297,7 +298,7 @@
     var headRow = dom().create('tr');
     def.columns.forEach(function (column) {
       var th = dom().create('th', (column.num ? 'num' : '') + (sort.key === column.key ? ' sortable-' + sort.dir : ''));
-      th.textContent = column.label;
+      th.textContent = tr(column.label);
       th.setAttribute('scope', 'col');
       th.addEventListener('click', function () {
         if (sort.key === column.key) sort.dir = sort.dir === 'asc' ? 'desc' : 'asc';

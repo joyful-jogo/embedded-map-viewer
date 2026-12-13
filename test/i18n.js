@@ -1,0 +1,22 @@
+'use strict';
+const assert = require('assert');
+const i18n = require('../media/i18n.js');
+assert.strictEqual(i18n.resolve('auto', 'zh-CN'), 'zh-cn');
+assert.strictEqual(i18n.resolve('auto', 'en-US'), 'en');
+assert.strictEqual(i18n.resolve('en', 'zh-CN'), 'en');
+const text = { nodeValue: ' Overview ', parentNode: {} };
+const attrs = { title: 'Refresh' };
+const element = { getAttribute: (a) => attrs[a], setAttribute: (a, v) => { attrs[a] = v; } };
+const document = { documentElement: {}, body: {}, querySelectorAll: () => [element],
+  createTreeWalker: () => { let called = false; return { nextNode: () => called ? null : (called = true, text) }; } };
+i18n.setLanguage('auto', 'zh-cn', document);
+assert.strictEqual(text.nodeValue, ' 概览 ');
+assert.strictEqual(attrs.title, '刷新');
+assert.strictEqual(document.documentElement.lang, 'zh-CN');
+assert.strictEqual(i18n.t('{pct} used · {free} remaining', { pct: '93.2%', free: '1.4 KB' }), '已用 93.2% · 剩余 1.4 KB');
+assert.strictEqual(i18n.t('untranslated.map'), 'untranslated.map');
+i18n.setLanguage('en', 'zh-cn', document);
+assert.strictEqual(text.nodeValue, ' Overview ');
+assert.strictEqual(attrs.title, 'Refresh');
+assert.strictEqual(document.documentElement.lang, 'en');
+console.log('i18n smoke test passed');

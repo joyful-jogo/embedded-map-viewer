@@ -10,6 +10,9 @@
 
   var EMV = window.EMV;
   var D = EMV.dom;
+  var L = EMV.i18n;
+  var tr = L.t;
+  var hostLocale = document.documentElement.getAttribute('data-host-locale') || navigator.language;
   var hasHost = typeof acquireVsCodeApi === 'function';
   var vscode = hasHost ? acquireVsCodeApi() : {
     postMessage: function () {},
@@ -41,6 +44,7 @@
   var LOGICAL = ['app', 'ctrl', 'drv', 'hal', 'mw', 'lib', 'bsp', 'stdlib'];
 
   var state = {
+    language: ['auto', 'zh-cn', 'en'].indexOf(saved.language) !== -1 ? saved.language : 'auto',
     payload: null,
     docs: [],
     activeUri: '',
@@ -668,7 +672,7 @@
     if (!btn) return;
     var ids = allTreeNodeIds();
     var all = ids.length > 0 && ids.every(function (id) { return state.expanded.has(id); });
-    btn.textContent = all ? 'Collapse all' : 'Expand all';
+    btn.textContent = tr(all ? 'Collapse all' : 'Expand all');
     btn.style.display = state.shape === 'tree' ? '' : 'none';
   }
 
@@ -679,7 +683,7 @@
     if (!chart || !table) return;
     chart.hidden = state.rankTable;
     table.hidden = !state.rankTable;
-    if (btn) btn.textContent = state.rankTable ? 'Chart view' : 'Table view';
+    if (btn) btn.textContent = tr(state.rankTable ? 'Chart view' : 'Table view');
     var reset = D.$('btn-rank-zoom-reset');
     if (reset) reset.textContent = Math.round(state.rankZoom * 100) + '%';
     var subtitle = D.$('ranking-subtitle');
@@ -710,9 +714,9 @@
   function renderLine() {
     var subtitle = D.$('line-subtitle');
     if (subtitle) {
-      subtitle.textContent = state.lineMode === 'pareto' ? 'Cumulative ROM% and RAM% on one percent axis' :
+      subtitle.textContent = tr(state.lineMode === 'pareto' ? 'Cumulative ROM% and RAM% on one percent axis' :
         state.lineMode === 'ranking' ? 'Module size ranking on one bytes axis' :
-          'ROM and RAM across builds on one bytes axis';
+          'ROM and RAM across builds on one bytes axis');
     }
     EMV.charts.renderLine({
       activeAnalysis: state.activeAnalysis,
@@ -759,7 +763,7 @@
     if (docSelect) {
       D.clear(docSelect);
       state.docs.forEach(function (doc) {
-        var option = D.create('option', '', doc.name + (doc.demo ? ' · demo' : ''));
+        var option = D.create('option', '', doc.name + (doc.demo ? tr(' · demo') : ''));
         option.value = doc.uri;
         docSelect.appendChild(option);
       });
@@ -778,16 +782,16 @@
     var line = D.$('line-mode'); if (line) line.value = state.lineMode;
     updateFlashSelects();
     var themeButton = D.$('btn-theme');
-    if (themeButton) themeButton.title = 'Theme: ' + state.theme + ' (click to cycle auto / light / dark)';
+    if (themeButton) themeButton.title = tr('Theme: {mode} (click to cycle auto / light / dark)', { mode: tr(state.theme) });
     var patternButton = D.$('btn-pattern');
     if (patternButton) {
-      patternButton.title = 'Color-vision pattern: ' + state.pattern + ' (click to cycle off / 45° / 135°)';
+      patternButton.title = tr('Color-vision pattern: {mode} (click to cycle off / 45° / 135°)', { mode: tr(state.pattern) });
       patternButton.textContent = state.pattern === 'none' ? '▨' : '▨ ' + state.pattern + '°';
     }
     var filterNote = D.$('filter-note');
     if (filterNote) {
       var total = state.activeAnalysis && state.activeAnalysis.modules ? state.activeAnalysis.modules.length : 0;
-      filterNote.textContent = state.modules.length + '/' + total + ' objects · ' + (GROUPS[state.group] || state.group) + ' · ' + (METRICS[state.metric] || state.metric);
+      filterNote.textContent = tr('{shown}/{total} objects · {group} · {metric}', { shown: state.modules.length, total: total, group: tr(GROUPS[state.group] || state.group), metric: tr(METRICS[state.metric] || state.metric) });
     }
     var clearPage = D.$('btn-page-filter-clear');
     if (clearPage) clearPage.hidden = !state.pageFilter;
@@ -803,7 +807,7 @@
       if (values.indexOf(currentKB) === -1) values.push(currentKB);
       values.sort(function (a, b) { return a - b; });
       D.clear(select);
-      var auto = D.create('option', '', 'Auto · ' + currentKB + ' KB');
+      var auto = D.create('option', '', tr('Auto') + ' · ' + currentKB + ' KB');
       auto.value = 'auto';
       select.appendChild(auto);
       values.forEach(function (kb) {
@@ -825,7 +829,7 @@
     D.clear(host);
     function chip(label, value, warn) {
       var node = D.create('span', 'context-chip' + (warn ? ' warn' : ''));
-      if (label) node.appendChild(D.create('span', '', label));
+      if (label) node.appendChild(D.create('span', '', tr(label)));
       if (value !== undefined) node.appendChild(D.create('strong', '', value));
       host.appendChild(node);
       return node;
@@ -841,20 +845,20 @@
     }
     if (state.docs.length > 1) chip('Images', String(state.docs.length));
     if (state.payload && state.payload.mode === 'demo') chip('Built-in demo', '', false);
-    if (state.context && state.context.autoDetected) chip('Context', 'auto-detected');
+    if (state.context && state.context.autoDetected) chip('Context', tr('auto-detected'));
     if (state.payload && state.payload.linkers && state.payload.linkers.length) chip('Linker', state.payload.linkers.length + ' scanned');
-    if (state.baselineAnalysis) chip('Baseline', 'previous build');
+    if (state.baselineAnalysis) chip('Baseline', tr('previous build'));
     if (state.pageFilter) chip('Page filter', D.hex(state.pageFilter.start, 8) + '–' + D.hex(state.pageFilter.end, 8), false);
     if (active.analysis.warnings && active.analysis.warnings.length) {
       var warn = chip('⚠', active.analysis.warnings.length + ' warning' + (active.analysis.warnings.length > 1 ? 's' : ''), true);
-      D.attachTooltip(warn, function () { return 'Parser warnings'; }, function () {
+      D.attachTooltip(warn, function () { return tr('Parser warnings'); }, function () {
         return active.analysis.warnings.map(function (message, index) { return { label: '#' + (index + 1), value: message }; });
       }, '');
     }
     var title = D.$('doc-title');
     if (title) title.textContent = active.name + ' · ' + D.fmtBytes(active.analysis.totals.rom || 0) + ' ROM';
     document.title = 'Embedded Map Viewer — ' + active.name;
-    showError(state.fatal || (active.analysis.error ? 'Parser error: ' + active.analysis.error : ''));
+    showError(state.fatal || (active.analysis.error ? tr('Parser error: ') + active.analysis.error : ''));
   }
 
   function showError(message) {
@@ -873,13 +877,13 @@
     var footer = D.$('footer-status');
     if (footer) {
       var total = state.activeAnalysis && state.activeAnalysis.modules ? state.activeAnalysis.modules.length : 0;
-      footer.textContent = state.modules.length + '/' + total + ' objects · ' + (GROUPS[state.group] || state.group) + ' · ' + (METRICS[state.metric] || state.metric);
+      footer.textContent = tr('{shown}/{total} objects · {group} · {metric}', { shown: state.modules.length, total: total, group: tr(GROUPS[state.group] || state.group), metric: tr(METRICS[state.metric] || state.metric) });
     }
     var build = D.$('footer-build');
     if (build) {
       build.textContent = 'v' + (state.payload && state.payload.version ? state.payload.version : '0.1.0') +
-        ' · ' + state.docs.length + ' image' + (state.docs.length === 1 ? '' : 's') +
-        (state.activeAnalysis ? ' · parsed ' + nowTime(state.activeAnalysis.parsedAt) : '');
+        ' · ' + tr(state.docs.length === 1 ? '{count} image' : '{count} images', { count: state.docs.length }) +
+        (state.activeAnalysis ? ' · ' + tr('parsed {time}', { time: nowTime(state.activeAnalysis.parsedAt) }) : '');
     }
   }
 
@@ -1095,7 +1099,7 @@
     hideLoading();
     showError(state.fatal);
     var footer = D.$('footer-status');
-    if (footer) footer.textContent = 'Analysis failed.';
+    if (footer) footer.textContent = tr('Analysis failed.');
   }
 
   function onHostMessage(event) {
@@ -1171,6 +1175,7 @@
     if (!hasHost) return;
     try {
       vscode.setState({
+        language: state.language,
         layout: state.layout,
         shape: state.shape,
         group: state.group,
@@ -1190,6 +1195,25 @@
   }
 
   function bind() {
+    var language = D.$('language-select');
+    if (language) {
+      language.value = state.language;
+      language.addEventListener('change', function () {
+        state.language = language.value;
+        L.setLanguage(state.language, hostLocale, document);
+        persist();
+        if (state.context) renderAll();
+        else renderControls();
+      });
+    }
+    document.querySelectorAll('#panel-nav [data-panel]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var panel = D.$(button.getAttribute('data-panel'));
+        if (!panel) return;
+        panel.focus({ preventScroll: true });
+        panel.scrollIntoView({ block: 'start', inline: 'nearest' });
+      });
+    });
     document.querySelectorAll('#layout-modes .seg-btn').forEach(function (button) {
       button.addEventListener('click', function () { setLayout(button.getAttribute('data-layout')); });
     });
@@ -1389,6 +1413,7 @@
   }
 
   function init() {
+    L.setLanguage(state.language, hostLocale, document);
     restoreUi();
     bind();
     renderControls();

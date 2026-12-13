@@ -3,6 +3,27 @@
 All notable changes to **Embedded Map Viewer** are documented here.
 The format follows Keep a Changelog and the project uses semantic versioning.
 
+## [0.2.0] - 2026-12-13
+
+### Added
+
+- Chinese and English dashboard languages with a toolbar switch and VS Code
+  language detection, plus localized command labels and quick-start guides.
+
+- Show the most constrained memory region on the overview, including its
+  remaining bytes and a direct jump to its detail card. Fixed reservations
+  and regions without a known capacity are excluded.
+
+### Changed
+
+- Make Flash and SRAM usage easier to scan, and add keyboard-accessible
+  shortcuts to the main dashboard sections.
+
+### Fixed
+
+- Open the selected file when switching between dashboard documents instead of
+  keeping the previous build log, linker script, or data file on screen.
+
 ## [0.1.0] - 2026-11-30
 
 ### Added

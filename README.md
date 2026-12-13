@@ -25,6 +25,48 @@ Single-axis Pareto chart and the five-table detail surface:
 
 ---
 
+## Quick start / 快速上手
+
+[English instructions](#start-en) · [中文步骤](#start-zh) · [English reference](#english) · [中文详细参考](#中文)
+
+<a id="start-en"></a>
+
+### English: install and analyze your first build
+
+1. **Install.** In VS Code 1.85 or later, open Extensions (Ctrl+Shift+X), select the **…** menu, choose **Install from VSIX…**, and select the package. If building from this checkout, use the PowerShell command below.
+2. **Try the demo.** Press Ctrl+Shift+P and run **Embedded Map Viewer: Open Built-in Demo**. The language selector in the top toolbar offers **Follow VS Code**, **中文**, and **English**. The VS Code command palette follows the editor's display language.
+3. **Open a real build.** Enable linker map output in your build tool and rebuild the firmware, then right-click the generated `.map` in the VS Code Explorer and run **Embedded Map Viewer: Open Visualization**. Normal double-click can still open the raw text; you can also use **Open With…**. Keil ARMCC/ARMCLANG and GNU LD maps are supported. If the firmware has a bootloader, place its map next to the application map to see their address ranges together.
+4. **Find the bottleneck.** Start with **Overview** for overall Flash and SRAM use. When a region reaches **85%**, the warning strip shows the most constrained region; click it to jump there. Fixed reservations and regions without a capacity limit do not raise this warning. Use **Flash** to inspect pages, **Ranking** to find large modules, and **Details** to check symbols and sections.
+5. **Compare or export.** In **Details → Diff / workspace**, inspect changes relative to the previous build or run **Compare All Workspace Maps** from the command palette. Select the relevant tab or filter before clicking **Export table**; CSV uses UTF-8 with a BOM.
+
+Build from the repository root on Windows. This creates a VSIX without installing it:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\package_vsix.ps1
+```
+
+Output: `dist\embedded-map-viewer.vsix`. See [Development](#development) for local tests.
+
+<a id="start-zh"></a>
+
+### 中文：安装并分析第一个固件
+
+1. **安装插件。** 打开 VS Code 1.85 或以上版本，按 Ctrl+Shift+X 进入「扩展」，点右上角 **… → 从 VSIX 安装**，选择安装包。从源码打包的方法见下文。
+2. **先看内置演示。** 按 Ctrl+Shift+P，搜索 **Embedded Map Viewer：打开内置演示**。若 VS Code 用英文，搜索 **Open Built-in Demo**。插件顶部有「跟随 VS Code / 中文 / English」选项，可随时切换分析面板语言；命令面板的语言由 VS Code 决定。
+3. **分析自己的固件。** 在 Keil 或 GCC 构建设置里开启链接器 Map 输出，重新编译。在 VS Code 的文件树中右键生成的 `.map`，选择 **Embedded Map Viewer：打开可视化**。默认双击仍可打开原始文本，也可用「打开方式…」选择可视化。分析带 Bootloader 的固件时，可以把两份 `.map` 放在同一目录，查看整片 Flash 地址分布。
+4. **找出是哪块内存紧张。** 先看「概览」里的 Flash 和 SRAM 总占用。有区域达到 **85%** 时，概览会显示最紧张的一块，点击提醒可直接定位；固定预留区或没有容量上限的区域不报警。再用「Flash」查看页分布，「排行」找出大模块，「明细」查看符号和段。点击某一页可以筛出相关模块。
+5. **对比和导出。** 在「明细 → 差异 / 工作区」里看和上次构建的变化，也可在命令面板运行 **对比工作区内所有 Map 文件**。切到所需表格并设好筛选，再点「导出表格」。CSV 使用 UTF-8 BOM，可以直接用 Excel 打开。
+
+Windows 上从源码打包：在仓库根目录执行以下命令，它只生成安装包，不会自动安装。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\package_vsix.ps1
+```
+
+安装包默认位于 `dist\embedded-map-viewer.vsix`。更详细的解析规则、硬件容量配置和开发测试见下方。
+
+---
+
 ## English
 
 ### Why another map viewer?

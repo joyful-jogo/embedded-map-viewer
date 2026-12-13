@@ -161,6 +161,8 @@ Module._load = function (request, parent, isMain) {
   assert.ok(lastPanel && lastPanel.webview.html.length > 1000, 'webview HTML should be generated');
   assert.ok(lastPanel.webview.html.indexOf('nonce=') !== -1, 'CSP nonce should be present');
   assert.ok(lastPanel.webview.html.indexOf('{{') === -1, 'all HTML placeholders should be replaced');
+  assert.ok(lastPanel.webview.html.includes('data-host-locale="en"'));
+  assert.ok(lastPanel.webview.html.includes('https://webview.example/i18n.js'));
   assert.ok(init.payload.documents[0].text.indexOf('Image component sizes') !== -1);
 
   messages.length = 0;
@@ -172,6 +174,22 @@ Module._load = function (request, parent, isMain) {
   assert.ok(logInit, 'build log should produce an init payload');
   assert.strictEqual(logInit.payload.documents[0].kind, 'build-log');
   assert.ok(logInit.payload.documents[0].text.indexOf('Program Size:') !== -1);
+
+  // Opening the same file should reveal the existing panel. Opening a
+  // different file of the same kind of dashboard must change its contents.
+  const logPanel = lastPanel;
+  await commands['embeddedMapViewer.open'](logUri);
+  assert.strictEqual(lastPanel, logPanel, 'same file should reuse its panel');
+
+  messages.length = 0;
+  const linkerUri = makeUri(path.join(project, 'samples', 'generic-cortex-m.ld'));
+  await commands['embeddedMapViewer.open'](linkerUri);
+  await webviewMessageHandler({ type: 'ready' });
+  const linkerInit = messages.find((message) => message.type === 'init');
+  assert.ok(linkerInit, 'opening a different file should initialize its view');
+  assert.strictEqual(linkerInit.payload.documents[0].uri, linkerUri.toString(),
+    'opening a linker script after a build log must display the linker script');
+  assert.notStrictEqual(lastPanel, logPanel, 'different files should not reuse a stale panel');
 
   const sampleUri = makeUri(path.join(project, 'samples', 'Application.map'));
   vscode.window.tabGroups.activeTabGroup.activeTab = { input: { uri: sampleUri } };
