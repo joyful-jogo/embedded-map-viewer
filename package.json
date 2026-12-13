@@ -2,7 +2,7 @@
   "name": "embedded-map-viewer",
   "displayName": "Embedded Map Viewer",
   "description": "Offline, zero-dependency visual analyzer for ARMCC/ARMCLANG and GNU LD firmware map files: whole-chip flash map, page heatmap, treemap, icicle, charts, diff and source navigation.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "embedded-tools",
   "license": "MIT",
   "engines": {

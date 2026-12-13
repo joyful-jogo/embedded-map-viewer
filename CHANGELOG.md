@@ -3,6 +3,13 @@
 All notable changes to **Embedded Map Viewer** are documented here.
 The format follows Keep a Changelog and the project uses semantic versioning.
 
+## [0.2.1] - 2026-12-13
+
+### Changed
+
+- Replace the Marketplace and panel icon with a crisp, line-based chip mark.
+- Refine dashboard spacing and panel borders without changing parser behavior.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added
