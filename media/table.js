@@ -41,7 +41,7 @@
         { key: 'zi', label: 'ZI', num: true, get: function (m) { return m.zi || 0; } },
         { key: 'rom', label: 'ROM', num: true, get: function (m) { return m.rom || 0; } },
         { key: 'ram', label: 'RAM', num: true, get: function (m) { return m.ram || 0; } },
-        { key: 'address', label: 'Address', get: function (m) { return m.address ? dom().hex(m.address) : '—'; }, cls: 'mono' },
+        { key: 'address', label: 'Address', get: function (m) { return Number.isFinite(m.address) ? dom().hex(m.address, 8) : '—'; }, cls: 'mono' },
         { key: 'sections', label: 'Secs', num: true, get: function (m) { return m.sectionCount || (m.sections ? m.sections.length : 0); } },
         { key: 'removed', label: 'Removed', num: true, get: function (m) { return m.removed || 0; } },
         { key: 'delta', label: 'Δ baseline', num: true, get: function (m, state) { var d = diffFor(m, state); return d ? d.delta : null; } }
@@ -56,7 +56,7 @@
         { key: 'type', label: 'Type', cls: 'muted' },
         { key: 'scope', label: 'Scope', cls: 'muted' },
         { key: 'size', label: 'Size', num: true, get: function (s) { return s.size || 0; } },
-        { key: 'address', label: 'Address', get: function (s) { return s.address ? dom().hex(s.address) : '—'; }, cls: 'mono' },
+        { key: 'address', label: 'Address', get: function (s) { return Number.isFinite(s.address) ? dom().hex(s.address, 8) : '—'; }, cls: 'mono' },
         { key: 'object', label: 'Object', cls: 'mono' },
         { key: 'section', label: 'Section', cls: 'mono' },
         { key: 'source', label: 'Source', kind: 'source', cls: 'source-cell' }
@@ -332,7 +332,7 @@
           dom().showTip(event, row.name, [
             { label: 'ROM', value: dom().fmtBytes(row.rom || 0) },
             { label: 'RAM', value: dom().fmtBytes(row.ram || 0) },
-            { label: 'Address', value: row.address ? dom().hex(row.address) : '—' },
+            { label: 'Address', value: Number.isFinite(row.address) ? dom().hex(row.address, 8) : '—' },
             { label: 'Source', value: row.sourcePath || '—' },
             { label: 'Removed', value: dom().fmtBytes(row.removed || 0) }
           ], 'Click the module name to open source');

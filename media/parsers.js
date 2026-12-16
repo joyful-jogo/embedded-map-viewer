@@ -284,9 +284,11 @@
       var hit = re.exec(body);
       return hit ? parseInt(hit[1], 16) : null;
     }
+    var execBase = grab('Exec base');
+    if (execBase === null && /^\s*Base\s*:/i.test(body)) execBase = grab('Base');
     return {
       name: m[1],
-      execBase: grab('Exec base'),
+      execBase: execBase,
       loadBase: grab('Load base'),
       size: grab('Size'),
       max: grab('Max'),
@@ -358,7 +360,7 @@
     };
   }
 
-  function parseArmcc(text) {
+  function parseArmcc(text, scatter) {
     var analysis = createAnalysis('armcc');
     var lines = stripBom(text).split(/\r?\n/);
     var state = 'pre';
@@ -395,6 +397,8 @@
         continue;
       }
 
+      // A copied region excerpt can start directly with its header.
+      if (/^\s*(?:Load|Execution) Region\s+\S+\s+\(/.test(line)) state = 'memory';
       if (state === 'components') {
         var table = componentTableType(line);
         if (table) { componentTable = table; continue; }
@@ -433,12 +437,14 @@
           currentExec = exec;
           continue;
         }
-        var section = parseSectionLine(line);
-        if (!section) continue;
-        if (/^PAD$/i.test(section.type)) {
-          analysis.paddingBytes += section.size;
+        var pad = /^\s*(0x[\da-f]+)\s+(0x[\da-f]+|-)\s+(0x[\da-f]+)\s+PAD\b/i.exec(line);
+        if (pad) {
+          analysis.paddingBytes += parseInt(pad[3], 16);
           continue;
         }
+        var section = parseSectionLine(line);
+        if (!section) continue;
+        if (currentExec) section.regionIndex = analysis.execRegions.length - 1;
         var execBase = currentExec && currentExec.execBase !== null ? currentExec.execBase : section.execAddress;
         var ram = isRamAddress(execBase);
         var lower = section.name.toLowerCase();
@@ -510,7 +516,8 @@
     }
 
     parseArmccBottomTotals(analysis, lines);
-    finalizeArmcc(analysis, lines);
+    classifyReservations(analysis, scatter);
+    finalizeArmcc(analysis, scatter);
     return analysis;
   }
 
@@ -534,7 +541,85 @@
     return component.componentType === 'object' || component.componentType === 'libraryMember';
   }
 
-  function finalizeArmcc(analysis, lines) {
+  function classifyReservations(a, scatter) {
+    var groups = a.execRegions.map(function () { return []; });
+    a.sections.forEach(function (s) {
+      if (groups[s.regionIndex]) groups[s.regionIndex].push(s);
+    });
+    var excluded = new Map();
+    a.execRegions.forEach(function (er, i) {
+      var rows = groups[i];
+      var script = scatter && scatter.regions && scatter.regions.find(function (r) {
+        return r.name === er.name && r.base === er.execBase;
+      });
+      // Never treat an arbitrary anonymous object, or an entire mixed region, as EMPTY.
+      var placeholder = rows.length === 1 && rows[0].object === 'anon$$obj.o' &&
+        rows[0].name === er.name + '.bss' && /^Zero$/i.test(rows[0].type) &&
+        rows[0].execAddress === er.execBase && rows[0].size === er.size;
+      er.empty = !!(er.empty || placeholder || (script && script.empty));
+      er.uninit = !!(er.uninit || (script && script.uninit));
+      er.reserved = er.empty || er.uninit;
+      if (script && (!er.max || er.max === 0xffffffff)) {
+        er.max = script.size;
+        er.limitSource = script.source;
+      }
+      if (er.max === 0xffffffff) er.max = null;
+      if (!er.reserved) return;
+      rows.forEach(function (row) {
+        row.reserved = true;
+        if (!er.empty || row.kind !== 'zi') return;
+        row.placeholder = true;
+        excluded.set(row.object, (excluded.get(row.object) || 0) + row.size);
+      });
+    });
+    // Keep other contributions from the same generated object intact.
+    a.components = a.components.filter(function (row) {
+      var n = excluded.get(row.name);
+      if (!n || !row.zi || !isActiveComponent(row)) return true;
+      var remove = Math.min(n, row.zi);
+      excluded.set(row.name, n - remove);
+      row.zi -= remove;
+      return row.zi || row.rw || row.ro || row.code;
+    });
+  }
+
+  function ramUsage(t) {
+    return Number.isFinite(t.physicalRam) ? t.physicalRam : (t.ramWithRamfunc || t.ram || 0);
+  }
+
+  // Count each address once. A region's Size includes alignment and RAM code.
+  // Max limits the allocation, and only represents occupied bytes for fixed slots.
+  function measureRam(a) {
+    var events = [];
+    a.ramSpans = [];
+    var hasSpan = false;
+    a.regions.forEach(function (r) {
+      if (r.type !== 'exec' || !r.inRam || !Number.isFinite(r.base)) return;
+      var size = r.reserved ? r.reservedBytes : r.size;
+      if (r.hasSize && !r.reserved) hasSpan = true;
+      if (!size) return;
+      events.push([r.base, r.reserved ? 0 : 1, r.reserved ? 1 : 0],
+        [r.base + size, r.reserved ? 0 : -1, r.reserved ? -1 : 0]);
+    });
+    events.sort(function (a, b) { return a[0] - b[0]; });
+    var prev = 0, live = 0, slots = 0, used = 0, reserved = 0;
+    events.forEach(function (event) {
+      if (event[0] > prev && (live || slots)) {
+        a.ramSpans.push({ start: prev, end: event[0], reserved: !live });
+      }
+      if (live) used += event[0] - prev;
+      else if (slots) reserved += event[0] - prev;
+      prev = event[0];
+      live += event[1];
+      slots += event[2];
+    });
+    var t = a.totals;
+    t.reservedRam = reserved;
+    if (hasSpan || events.length) t.physicalRam = used;
+    else if (Number.isFinite(a.reported.rw)) t.physicalRam = a.reported.rw + t.ramfunc;
+  }
+
+  function finalizeArmcc(analysis, scatter) {
     var active = analysis.components.filter(isActiveComponent);
     if (!active.length) {
       active = analysis.components.slice();
@@ -546,7 +631,7 @@
       analysis.totals.rom = analysis.reported.rom;
       analysis.totals.romReportedOnly = true;
     }
-    if (analysis.componentGrand && !analysis.totals.code) {
+    if (analysis.componentGrand && !active.length && !analysis.sections.some(function (s) { return s.placeholder; })) {
       analysis.totals.code = analysis.componentGrand.code;
       analysis.totals.ro = analysis.componentGrand.ro;
       analysis.totals.rw = analysis.componentGrand.rw;
@@ -570,18 +655,30 @@
       addWarning(analysis, 'Removed-section total (' + analysis.removedTotal + ' B) differs from the linker total (' + analysis.removedDeclaredTotal + ' B).');
     }
 
+    var t = analysis.totals;
+    t.componentRom = t.code + t.ro + t.rw;
+    if (!t.rom && !Number.isFinite(analysis.reported.rom)) {
+      t.rom = analysis.loadRegions.reduce(function (n, r) {
+        return n + (r.uninit || isRamAddress(r.base) ? 0 : (r.size || 0));
+      }, 0);
+      if (!t.rom) t.rom = analysis.execRegions.reduce(function (n, r) {
+        return n + (r.reserved || isRamAddress(r.execBase) ? 0 : (r.size || 0));
+      }, 0);
+    }
+    if (Number.isFinite(analysis.reported.rom)) t.rom = analysis.reported.rom;
     buildSourceAssociations(analysis);
-    deriveArmccMemory(analysis);
+    deriveArmccMemory(analysis, scatter);
     buildRegions(analysis);
+    measureRam(analysis);
     analysis.modules = buildModules(analysis);
     analysis.fileCount = analysis.modules.length;
     analysis.builds = [];
     var build = analysis.totals;
-    if (build.rom || build.ram) {
+    if (build.rom || ramUsage(build)) {
       analysis.builds.push({
         label: 'Current map',
         rom: build.rom,
-        ram: build.ram,
+        ram: ramUsage(build),
         code: build.code,
         ro: build.ro,
         rw: build.rw,
@@ -617,14 +714,15 @@
     }
   }
 
-  function deriveArmccMemory(analysis) {
+  function deriveArmccMemory(analysis, scatter) {
     var flash = null;
     var ram = null;
     for (var i = 0; i < analysis.loadRegions.length; i += 1) {
       var lr = analysis.loadRegions[i];
       if (lr.base === null) continue;
       if (isRamAddress(lr.base)) continue;
-      var span = lr.max || lr.size || 0;
+      if (lr.max === 0xffffffff) lr.max = null;
+      var span = lr.max || 0;
       if (!flash) {
         flash = { name: lr.name, base: lr.base, end: lr.base + span, size: span, attributes: 'xr', source: 'map load region' };
       } else {
@@ -637,10 +735,16 @@
     }
     for (var e = 0; e < analysis.execRegions.length; e += 1) {
       var er = analysis.execRegions[e];
-      if (er.execBase === null || !isRamAddress(er.execBase)) continue;
-      var rspan = er.max || er.size || 0;
+      if (er.execBase === null) continue;
+      if (!isRamAddress(er.execBase)) {
+        if (!flash || (!flash.size && er.max)) {
+          flash = { name: er.name, base: er.execBase, size: er.max || 0, attributes: 'xr', source: er.limitSource || 'map execution region' };
+        }
+        continue;
+      }
+      var rspan = er.max || 0;
       if (!ram) {
-        ram = { name: er.name, base: er.execBase, end: er.execBase + rspan, size: rspan, attributes: 'xrw', source: 'map execution region' };
+        ram = { name: er.name, base: er.execBase, end: er.execBase + rspan, size: rspan, attributes: 'xrw', source: er.limitSource || 'map execution region' };
       } else {
         var ramStart = Math.min(ram.base, er.execBase);
         var ramEnd = Math.max(ram.end, er.execBase + rspan);
@@ -651,11 +755,19 @@
     }
     if (flash) { flash.name = 'FLASH'; delete flash.end; analysis.memory.flash = flash; }
     if (ram) { ram.name = 'SRAM'; delete ram.end; analysis.memory.ram = ram; }
+    if (scatter) {
+      ['flash', 'ram'].forEach(function (key) {
+        var candidate = scatter[key], current = analysis.memory[key];
+        if (candidate && (!current || (!current.size && candidate.base === current.base))) {
+          analysis.memory[key] = candidate;
+        }
+      });
+    }
     analysis.memory.regions = analysis.memory.regions.concat(analysis.loadRegions.map(function (r) {
       return { name: r.name, base: r.base, size: r.max || r.size || 0, attributes: 'xr', source: 'load region', reserved: r.uninit };
     }));
     analysis.memory.regions = analysis.memory.regions.concat(analysis.execRegions.map(function (r) {
-      return { name: r.name, base: r.execBase, size: r.max || r.size || 0, attributes: isRamAddress(r.execBase) ? 'xrw' : 'xr', source: 'execution region', reserved: r.uninit };
+      return { name: r.name, base: r.execBase, size: r.max || r.size || 0, attributes: isRamAddress(r.execBase) ? 'xrw' : 'xr', source: 'execution region', reserved: r.reserved };
     }));
   }
 
@@ -670,7 +782,7 @@
         loadBase: lr.base,
         size: lr.size || 0,
         max: lr.max || 0,
-        reserved: lr.uninit,
+        reserved: lr.uninit || lr.empty,
         compressed: lr.compressed || 0
       });
     }
@@ -681,9 +793,11 @@
         type: 'exec',
         base: er.execBase,
         loadBase: er.loadBase,
-        size: er.size || 0,
+        size: er.reserved ? 0 : (er.size || 0),
+        hasSize: Number.isFinite(er.size),
+        reservedBytes: er.reserved ? Math.max(er.max || 0, er.size || 0) : 0,
         max: er.max || 0,
-        reserved: er.uninit,
+        reserved: er.reserved,
         inRam: isRamAddress(er.execBase)
       });
     }
@@ -713,7 +827,7 @@
           debug: c.debug || 0,
           ramfunc: 0,
           removed: 0,
-          address: 0,
+          address: null,
           sourcePath: analysis.sourceFilesByObject[c.name] || '',
           sections: [],
           symbolCount: 0,
@@ -732,7 +846,7 @@
       var secMap = Object.create(null);
       for (var s = 0; s < analysis.sections.length; s += 1) {
         var sec = analysis.sections[s];
-        if (sec.debug) continue;
+        if (sec.debug || sec.placeholder) continue;
         var obj = sec.object || '(unknown)';
         if (!secMap[obj]) {
           secMap[obj] = {
@@ -746,7 +860,7 @@
             debug: 0,
             ramfunc: 0,
             removed: 0,
-            address: 0,
+            address: null,
             sourcePath: analysis.sourceFilesByObject[obj] || '',
             sections: [],
             symbolCount: 0,
@@ -770,14 +884,14 @@
 
     for (var k = 0; k < analysis.sections.length; k += 1) {
       var section = analysis.sections[k];
-      if (section.debug) continue;
+      if (section.debug || section.placeholder) continue;
       var target = names[section.object];
       if (target) {
         target.sections.push(section);
         target.sectionCount += 1;
         if (section.ramfunc) target.ramfunc += section.size;
-        var candidate = section.loadAddress && !isRamAddress(section.loadAddress) ? section.loadAddress : section.execAddress;
-        if (candidate && (!target.address || candidate < target.address)) target.address = candidate;
+        var candidate = Number.isFinite(section.loadAddress) && !isRamAddress(section.loadAddress) ? section.loadAddress : section.execAddress;
+        if (Number.isFinite(candidate) && (target.address === null || candidate < target.address)) target.address = candidate;
       }
     }
     for (var q = 0; q < analysis.symbols.length; q += 1) {
@@ -861,33 +975,39 @@
     var source = stripBom(text).replace(/;.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, ' ');
     var analysis = createAnalysis('scatter');
     analysis.linkerScript = sourceName || '';
-    var re = /([A-Za-z_.$][\w.$]*)\s+(0x[0-9a-fA-F]+)\s+(?:(UNINIT|EMPTY)\s+)?(0x[0-9a-fA-F]+)\s*\{/g;
+    var re = /([A-Za-z_.$][\w.$]*)\s+(0x[\da-f]+|\d+)\s+(?:(UNINIT|EMPTY)\s+)?(-?(?:0x[\da-f]+|\d+[km]?))\s*\{/gi;
     var m;
-    var first = true;
     var flash = null;
     while ((m = re.exec(source)) !== null) {
-      var base = parseInt(m[2], 16);
-      var size = parseInt(m[4], 16);
-      var reserved = /UNINIT/i.test(m[3] || '');
+      var base = toNumber(m[2]);
+      var length = evaluateExpression(m[4]);
+      if (!length || Math.abs(length) >= 0xffffffff) continue;
+      if (length < 0) base += length;
+      var size = Math.abs(length);
+      var reserved = !!m[3];
       var region = {
         name: m[1],
         base: base,
         size: size,
         attributes: isRamAddress(base) ? 'xrw' : 'xr',
         source: sourceName || 'scatter file',
-        reserved: reserved
+        reserved: reserved,
+        empty: /^EMPTY$/i.test(m[3]),
+        uninit: /^UNINIT$/i.test(m[3])
       };
       analysis.memory.regions.push(region);
       analysis.scatterRegions.push(region);
-      if (first) {
-        flash = region;
-        first = false;
-      }
+      if (!flash && !isRamAddress(base) && !reserved) flash = region;
       if (isRamAddress(base) && (!analysis.memory.ram || size > analysis.memory.ram.size)) {
         analysis.memory.ram = { name: region.name, base: base, size: size, attributes: 'xrw', source: region.source };
       }
     }
     if (flash) analysis.memory.flash = { name: flash.name, base: flash.base, size: flash.size, attributes: 'xr', source: flash.source };
+    analysis.regions = analysis.scatterRegions.map(function (r) {
+      return { name: r.name, base: r.base, type: 'exec', inRam: isRamAddress(r.base),
+        size: 0, max: r.size, reserved: r.reserved, reservedBytes: r.reserved ? r.size : 0 };
+    });
+    measureRam(analysis);
     analysis.sections = [];
     analysis.modules = [];
     if (!analysis.memory.regions.length) addWarning(analysis, 'No load/execution regions could be parsed from this scatter file.');
@@ -1232,7 +1352,7 @@
       removedDeclaredCount: 0,
       paddingBytes: 0,
       totals: { code: 0, incData: 0, ro: 0, rw: 0, zi: 0, debug: 0, rom: 0, ram: 0, ramfunc: 0, ramWithRamfunc: 0, compressed: 0 },
-      reported: { ro: 0, rw: 0, rom: 0 },
+      reported: {},
       memory: { flash: null, ram: null, regions: [] },
       modules: [],
       builds: [],
@@ -1244,10 +1364,11 @@
 
   function detectKind(text) {
     var head = stripBom(text).slice(0, 262144);
-    if (/Image component sizes|Memory Map of the image|Image Symbol Table|ARM Compiler/i.test(head)) return 'armcc';
+    if (/Image component sizes|Memory Map of the image|Image Symbol Table|ARM Compiler|^\s*(?:Load|Execution) Region\s+\S+\s+\(|^\s*Total\s+ROM\s+Size\b/im.test(head)) return 'armcc';
     if (/Linker script and memory map|Memory Configuration/i.test(head)) return 'gcc';
     if (/Program\s+Size:\s*Code\s*=/i.test(head)) return 'build-log';
     if (/\bMEMORY\s*\{[\s\S]{0,4000}(ORIGIN|org)\s*=/i.test(head)) return 'linker';
+    if (/^\s*[\w.$]+\s+0x[\da-f]+\s+(?:EMPTY|UNINIT)\s+/im.test(head)) return 'scatter';
     if (/\bLR_[A-Za-z0-9_]+\s+0x[0-9a-fA-F]+\s+0x[0-9a-fA-F]+/.test(head) && /\{/.test(head)) return 'scatter';
     var firstLines = head.split(/\r?\n/).slice(0, 8).join('\n');
     if (/[,;\t]/.test(firstLines) && /(code|rom|ram|module|object|name)/i.test(firstLines)) return 'csv';
@@ -1264,7 +1385,7 @@
     var kind = detectKind(clean);
     var analysis;
     try {
-      if (kind === 'armcc') analysis = parseArmcc(clean);
+      if (kind === 'armcc') analysis = parseArmcc(clean, options.scatter);
       else if (kind === 'gcc') analysis = parseGnuMap(clean);
       else if (kind === 'linker') analysis = parseLinkerScript(clean, options.name || '');
       else if (kind === 'scatter') analysis = parseScatterFile(clean, options.name || '');
@@ -1290,84 +1411,68 @@
     return analysis;
   }
 
+  // The status bar and webview share the same accounting, even for pasted
+  // headers or an active image with zero live bytes.
+  function estimateUsage(analyses, context) {
+    var base = context.flashBase, limit = base + context.flashTotal;
+    var intervals = [];
+    function add(start, size) {
+      if (!Number.isFinite(start) || !size || start >= limit || start + size <= base) return;
+      intervals.push([Math.max(start, base), Math.min(start + size, limit)]);
+    }
+    analyses.forEach(function (a) {
+      (a.sections || []).forEach(function (s) {
+        if (s.debug || s.kind === 'zi' || s.reserved) return;
+        add(Number.isFinite(s.loadAddress) ? s.loadAddress : s.execAddress, s.size);
+      });
+      (a.loadRegions || []).forEach(function (r) {
+        if (!r.uninit && !r.empty) add(r.base, r.size);
+      });
+    });
+    intervals.sort(function (a, b) { return a[0] - b[0]; });
+    var total = 0, cursor = base;
+    intervals.forEach(function (pair) {
+      total += Math.max(0, pair[1] - Math.max(pair[0], cursor));
+      cursor = Math.max(cursor, pair[1]);
+    });
+    var t = analyses[0] && analyses[0].totals || {};
+    return { flashUsed: Math.min(context.flashTotal, Math.max(total, t.rom || 0)), ramUsed: ramUsage(t) };
+  }
+
   function resolveMemory(analysis, settings, overrides) {
-    settings = settings || {};
-    overrides = overrides || {};
-    var auto = settings.autoDetectLinkerScripts !== false;
-    var detectedFlash = analysis && analysis.memory ? analysis.memory.flash : null;
-    var detectedRam = analysis && analysis.memory ? analysis.memory.ram : null;
-    var flashBase = parseHexValue(settings.flashBaseHex);
-    if (settings.flashBaseHex === 'auto' || settings.flashBaseHex === undefined || settings.flashBaseHex === null || settings.flashBaseHex === '') {
-      flashBase = detectedFlash && detectedFlash.base !== null && detectedFlash.base !== undefined ? detectedFlash.base : (detectedRam ? 0 : 0x08000000);
-    }
-    var ramBase = parseHexValue(settings.ramBaseHex);
-    if (ramBase === null) ramBase = detectedRam && detectedRam.base !== null ? detectedRam.base : 0x20000000;
-
-    var flashTotal = auto && detectedFlash && detectedFlash.size ? detectedFlash.size : Math.max(1, toNumber(settings.flashTotalKB) || 128) * 1024;
-    var ramTotal = auto && detectedRam && detectedRam.size ? detectedRam.size : Math.max(1, toNumber(settings.ramTotalKB) || 32) * 1024;
-    if (overrides.flashTotalKB) flashTotal = Math.max(1, toNumber(overrides.flashTotalKB)) * 1024;
-    if (overrides.ramTotalKB) ramTotal = Math.max(1, toNumber(overrides.ramTotalKB)) * 1024;
-    if (overrides.flashPageSizeBytes) settings = Object.assign({}, settings, { flashPageSizeBytes: overrides.flashPageSizeBytes });
-
-    var requirement = 0;
-    if (analysis) {
-      for (var i = 0; i < analysis.sections.length; i += 1) {
-        var s = analysis.sections[i];
-        var start = s.loadAddress;
-        if (start === undefined || start === null) start = s.execAddress;
-        if (start >= flashBase) requirement = Math.max(requirement, start + s.size - flashBase);
-      }
-      for (var r = 0; r < analysis.memory.regions.length; r += 1) {
-        var region = analysis.memory.regions[r];
-        if (region.base >= flashBase && region.size && region.base + region.size > flashBase) {
-          requirement = Math.max(requirement, region.base + region.size - flashBase);
-        }
-      }
-    }
-    if (requirement > flashTotal) flashTotal = Math.ceil(requirement / 1024) * 1024;
-
-    var pageSize = toNumber(settings.flashPageSizeBytes) || 1024;
-    if ([512, 1024, 2048, 4096, 8192, 16384].indexOf(pageSize) === -1) pageSize = 1024;
-    return {
-      flashBase: flashBase || 0,
-      flashTotal: flashTotal,
-      ramBase: ramBase || 0x20000000,
-      ramTotal: ramTotal,
-      pageSize: pageSize,
-      detectedFlash: detectedFlash,
-      detectedRam: detectedRam,
-      flashSource: auto && detectedFlash ? detectedFlash.source : 'settings'
-    };
+    var ctx = buildMemoryContext([analysis], settings, overrides);
+    ctx.detectedFlash = analysis && analysis.memory.flash;
+    ctx.detectedRam = analysis && analysis.memory.ram;
+    return ctx;
   }
 
   function buildMemoryContext(analyses, settings, overrides) {
     analyses = (analyses || []).filter(Boolean);
     settings = settings || {};
     overrides = overrides || {};
-    var active = analyses[0] || null;
     var auto = settings.autoDetectLinkerScripts !== false;
-    var detectedFlash = [];
-    var detectedRam = [];
-    for (var i = 0; i < analyses.length; i += 1) {
-      var mem = analyses[i].memory || {};
-      if (mem.flash && mem.flash.base !== null && mem.flash.size) detectedFlash.push(mem.flash);
-      if (mem.ram && mem.ram.base !== null && mem.ram.size) detectedRam.push(mem.ram);
-    }
-
-    var base = null;
-    var end = null;
-    for (var f = 0; f < detectedFlash.length; f += 1) {
-      base = base === null ? detectedFlash[f].base : Math.min(base, detectedFlash[f].base);
-      end = end === null ? detectedFlash[f].base + detectedFlash[f].size : Math.max(end, detectedFlash[f].base + detectedFlash[f].size);
-    }
+    var flash = null, ram = null;
+    analyses.forEach(function (a) {
+      var m = a.memory || {};
+      // SRAM describes the active image only. Never sum boot and application RAM.
+      if (a === analyses[0] && m.ram && Number.isFinite(m.ram.base)) ram = m.ram;
+      var f = m.flash;
+      if (!f || !Number.isFinite(f.base)) return;
+      if (!flash) flash = Object.assign({}, f);
+      else if (auto && f.base <= flash.base + flash.size && flash.base <= f.base + f.size) {
+        // Adjacent or overlapping images share an address range. Do not bridge
+        // separate address spaces from unrelated sibling builds.
+        var end = Math.max(flash.base + flash.size, f.base + f.size);
+        flash.base = Math.min(flash.base, f.base);
+        flash.size = end - flash.base;
+      }
+    });
     var explicitBase = parseHexValue(settings.flashBaseHex);
-    if (settings.flashBaseHex !== 'auto' && settings.flashBaseHex !== undefined && settings.flashBaseHex !== null && settings.flashBaseHex !== '' && explicitBase !== null) {
-      base = explicitBase;
-    }
-    if (base === null) base = 0x08000000;
-    var fallbackFlash = Math.max(1, toNumber(settings.flashTotalKB) || 128) * 1024;
-    var total = auto && end !== null ? end - base : fallbackFlash;
-    if (overrides.flashTotalKB) total = Math.max(1, toNumber(overrides.flashTotalKB)) * 1024;
+    var base = explicitBase !== null ? explicitBase : flash ? flash.base : 0x08000000;
+    var flashSize = auto && flash && flash.size && !overrides.flashTotalKB && !settings.forceFlashSize;
+    var total = flashSize ? flash.size : Math.max(1, toNumber(overrides.flashTotalKB || settings.flashTotalKB) || 128) * 1024;
+    var baseSource = explicitBase !== null || !flash ? 'settings' : flash.source;
+    var capacitySource = overrides.flashTotalKB ? 'manual' : flashSize ? flash.source : 'settings';
 
     var partitions = [];
     var rawPartitions = Array.isArray(settings.customPartitions) ? settings.customPartitions : [];
@@ -1383,25 +1488,26 @@
         kind: String(part.kind || 'data'),
         end: partStart + partSize
       });
-      if (!overrides.flashTotalKB) {
-        if (partStart < base) {
+      if (!overrides.flashTotalKB && !settings.forceFlashSize) {
+        if (partStart < base && explicitBase === null) {
+          baseSource = 'settings';
           total += base - partStart;
           base = partStart;
         }
-        if (partStart + partSize > base + total) total = partStart + partSize - base;
+        if (partStart + partSize > base + total) {
+          total = partStart + partSize - base;
+          capacitySource = 'settings';
+        }
       }
     }
 
     var ramBase = parseHexValue(settings.ramBaseHex);
-    var ramTotal = 0;
-    for (var r = 0; r < detectedRam.length; r += 1) {
-      ramBase = ramBase === null ? detectedRam[r].base : Math.min(ramBase, detectedRam[r].base);
-      ramTotal = Math.max(ramTotal, detectedRam[r].base + detectedRam[r].size - (ramBase === null ? detectedRam[r].base : ramBase));
-    }
-    if (ramBase === null) ramBase = 0x20000000;
-    if (!auto || !detectedRam.length) ramTotal = Math.max(1, toNumber(settings.ramTotalKB) || 32) * 1024;
-    if (overrides.ramTotalKB) ramTotal = Math.max(1, toNumber(overrides.ramTotalKB)) * 1024;
-
+    var ramBaseSource = ramBase === null && ram ? ram.source : 'settings';
+    if (ramBase === null) ramBase = ram ? ram.base : 0x20000000;
+    var ramSize = auto && ram && ram.size && !overrides.ramTotalKB && !settings.forceRamSize;
+    var ramTotal = ramSize ? ram.size : Math.max(1, toNumber(overrides.ramTotalKB || settings.ramTotalKB) || 32) * 1024;
+    var ramCapacitySource = overrides.ramTotalKB ? 'manual' : ramSize ? ram.source : 'settings';
+    var flashSource = baseSource === capacitySource ? baseSource : baseSource + ' / ' + capacitySource;
     var pageSize = toNumber(overrides.flashPageSizeBytes || settings.flashPageSizeBytes) || 1024;
     if ([512, 1024, 2048, 4096, 8192, 16384].indexOf(pageSize) === -1) pageSize = 1024;
     return {
@@ -1411,8 +1517,11 @@
       ramTotal: Math.max(ramTotal, 0),
       pageSize: pageSize,
       partitions: partitions,
-      autoDetected: !!(auto && detectedFlash.length),
-      source: !!(auto && detectedFlash.length) ? (active && active.memory.flash ? active.memory.flash.source : 'map') : 'settings'
+      autoDetected: !!(flashSize || ramSize),
+      flashSource: flashSource,
+      ramSource: ramCapacitySource,
+      ramBaseSource: ramBaseSource,
+      source: flashSource
     };
   }
 
@@ -1430,7 +1539,7 @@
         rw: t.rw || 0,
         zi: t.zi || 0,
         rom: t.rom || 0,
-        ram: t.ram || 0,
+        ram: ramUsage(t),
         ramfunc: t.ramfunc || 0,
         ramWithRamfunc: t.ramWithRamfunc || 0,
         compressed: t.compressed || 0
@@ -1468,6 +1577,8 @@
     return s;
   }
 
+  EMV.estimateUsage = estimateUsage;
+  EMV.ramUsage = ramUsage;
   EMV.parseMap = parseMap;
   EMV.parseLinkerScript = parseLinkerScript;
   EMV.parseScatterFile = parseScatterFile;

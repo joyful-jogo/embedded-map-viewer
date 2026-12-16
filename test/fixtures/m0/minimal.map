@@ -1,0 +1,22 @@
+Memory Map of the image
+Load Region LR_FLASH (Base: 0x00000000, Size: 0x00003e6c, Max: 0x00008000, ABSOLUTE)
+Execution Region ER_IROM1 (Exec base: 0x00000000, Load base: 0x00000000, Size: 0x00003e44, Max: 0x00008000, ABSOLUTE)
+  0x00000000 0x00000000 0x00003e44 Code RO 1 .text main.o
+Execution Region RW_IRAM1 (Exec base: 0x20000000, Load base: 0x00003e44, Size: 0x00000c70, Max: 0x00001000, ABSOLUTE)
+  0x20000000 0x00003e44 0x00000027 Data RW 2 .data main.o
+  0x20000027 0x00003e6b 0x00000001 PAD
+  0x20000028 - 0x00000c3a Zero RW 3 .bss main.o
+  0x20000c62 - 0x0000000e PAD
+Execution Region RW_SHARED (Exec base: 0x20000ec4, Load base: 0x00003e6c, Size: 0x00000100, Max: 0x00000100, ABSOLUTE)
+  0x20000ec4 - 0x00000100 Zero RW 4 RW_SHARED.bss anon$$obj.o
+Execution Region RW_FLAG (Exec base: 0x20000ff8, Load base: 0x00003e6c, Size: 0x00000000, Max: 0x00000004, ABSOLUTE, UNINIT)
+  **** No section assigned to this execution region ****
+Image component sizes
+  Code (inc. data) RO Data RW Data ZI Data Debug Object Name
+  15940 0 0 39 3130 0 main.o
+  0 0 0 0 256 0 anon$$obj.o
+  0 0 0 1 14 0 (incl. Padding)
+  15940 0 0 40 3400 0 Grand Totals
+  Total RO Size (Code + RO Data) 15,940
+  Total RW Size (RW Data + ZI Data) 3,440
+  Total ROM Size (Code + RO Data + RW Data) 15,980

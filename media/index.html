@@ -36,6 +36,7 @@
         <button type="button" id="btn-refresh" class="icon-btn" title="Reparse this map" aria-label="Refresh">↻</button>
         <button type="button" id="btn-text" class="icon-btn" title="View original text" aria-label="View original text">≡</button>
         <button type="button" id="btn-settings" class="icon-btn" title="Open extension settings" aria-label="Open settings">⚙</button>
+        <button type="button" id="btn-feedback" class="text-btn subtle" title="Open a public GitHub issue draft. No project data is attached.">Feedback</button>
         <button type="button" id="btn-export" class="text-btn" title="Export the current table as UTF-8 BOM CSV">Export CSV</button>
       </div>
     </header>
@@ -164,7 +165,14 @@
             </label>
             <label class="inline-control" title="Override flash page size for this view">
               <span>Page</span>
-              <select id="page-size-select" class="control mini-select"></select>
+              <select id="page-size-select" class="control mini-select">
+                <option value="512">512 B</option>
+                <option value="1024">1 KB</option>
+                <option value="2048">2 KB</option>
+                <option value="4096">4 KB</option>
+                <option value="8192">8 KB</option>
+                <option value="16384">16 KB</option>
+              </select>
             </label>
           </div>
         </div>
@@ -193,7 +201,13 @@
             <h2 id="sram-title">SRAM</h2>
             <p class="panel-subtitle" id="sram-subtitle">Execution-region footprint</p>
           </div>
-          <span id="sram-badge" class="badge neutral">—</span>
+          <div class="panel-controls">
+            <label class="inline-control" title="Override SRAM capacity for this view">
+              <span>SRAM</span>
+              <select id="ram-total-select" class="control mini-select"></select>
+            </label>
+            <span id="sram-badge" class="badge neutral">—</span>
+          </div>
         </div>
         <div id="sram-bar" class="sram-bar" role="img" aria-label="SRAM physical map"></div>
         <div id="sram-legend" class="legend"></div>

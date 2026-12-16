@@ -306,6 +306,161 @@ test('Region alerts: the demo flags ER_ZI without counting UNINIT', () => {
   assert.ok(alerts.every((entry) => !entry.region.reserved));
 });
 
+const minimal = fixture('m0/minimal.map');
+const scatter = EMV.parseScatterFile(fixture('m0/minimal.sct'), 'minimal.sct');
+function sramCounts(a) {
+  const model = EMV.flashMap.buildSramSegments(a, EMV.buildMemoryContext([a]));
+  const result = { firmware: 0, reserved: 0, free: 0 };
+  for (const seg of model.segments) {
+    const key = ['reserved', 'free'].includes(seg.cat) ? seg.cat : 'firmware';
+    result[key] += seg.end - seg.start;
+  }
+  return result;
+}
+
+test('M0: no config header, address zero and 4 KiB from map, including page zero', () => {
+  const a = EMV.parseMap(minimal);
+  const ctx = EMV.buildMemoryContext([a], {flashBaseHex: 'auto', ramTotalKB: 16});
+  assert.strictEqual(ctx.flashBase, 0);
+  assert.strictEqual(ctx.flashTotal, 32768);
+  assert.strictEqual(ctx.ramTotal, 4096);
+  assert.strictEqual(ctx.ramSource, 'map execution region');
+  const flash = EMV.flashMap.buildFlashSegments([{name:'minimal.map', analysis:a}], ctx);
+  const pages = EMV.flashMap.buildPageModel(flash, ctx);
+  assert.strictEqual(pages.pages[0].ratio, 1);
+  assert.strictEqual(pages.pages[15].ratio, (15980 - 15 * 1024) / 1024);
+  assert.strictEqual(EMV.resolveMemory(a).flashTotal, 32768);
+});
+
+test('M0: ROM follows reported RO + initialized RW without inferring compression', () => {
+  const a = EMV.parseMap(minimal);
+  assert.deepStrictEqual(a.reported, {ro:15940, rw:3440, rom:15980});
+  assert.strictEqual(a.totals.rom, 15980);
+  assert.strictEqual(a.totals.compressed, 0);
+  const b = EMV.parseMap(minimal.replace('ABSOLUTE)', 'ABSOLUTE, COMPRESSED [0x3e50])'));
+  assert.strictEqual(b.totals.compressed, 0x3e50);
+});
+
+test('M0: actual span includes 15 bytes of padding and excludes EMPTY + UNINIT', () => {
+  const a = EMV.parseMap(minimal);
+  assert.strictEqual(a.totals.ram, 3169);
+  assert.strictEqual(a.paddingBytes, 15);
+  assert.strictEqual(EMV.ramUsage(a.totals), 3184);
+  assert.strictEqual(EMV.summarize(a).totals.ram, 3184);
+  assert.strictEqual(a.totals.reservedRam, 260);
+  assert.deepStrictEqual(sramCounts(a), {firmware:3184, reserved:260, free:652});
+  assert.deepStrictEqual(a.modules.map(m => m.name), ['main.o']);
+  assert.deepStrictEqual(EMV.flashMap.findRegionAlerts(a.regions), []);
+  assert.deepStrictEqual(a.regions.filter(r => r.reserved).map(r=>r.size), [0,0]);
+});
+
+test('M0: RAM without reservations leaves 912 bytes, without double counting padding', () => {
+  const a = EMV.parseMap(minimal.split('Execution Region RW_SHARED')[0]);
+  assert.deepStrictEqual(sramCounts(a), {firmware:3184, reserved:0, free:912});
+  assert.strictEqual(EMV.ramUsage(a.totals),3184);
+});
+
+test('Scatter EMPTY can supply a missing attribute, only at the matching name and address', () => {
+  const other = minimal.replaceAll('anon$$obj.o', 'custom.o');
+  assert.strictEqual(EMV.parseMap(other).regions[3].reserved, false);
+  assert.strictEqual(EMV.parseMap(other, {scatter:scatter.memory}).regions[3].reserved, true);
+  assert.strictEqual(EMV.parseMap(other.replaceAll('0x20000ec4','0x20000ec0'),
+    {scatter:scatter.memory}).regions[3].reserved, false);
+  assert.strictEqual(scatter.regions[3].reserved, true);
+  assert.strictEqual(scatter.memory.flash.base, 0);
+  assert.strictEqual(scatter.memory.ram.size, 4096);
+  assert.strictEqual(EMV.parseScatterFile('POOL 0x20001000 EMPTY -0x100 { }').memory.flash, null);
+});
+
+test('A genuine full region, a mixed region and another anonymous section still warn', () => {
+  for (const txt of [minimal.replace('RW_SHARED.bss', 'real.bss'),
+    minimal.replace('anon$$obj.o', 'real.o'),
+    minimal.replace('Execution Region RW_FLAG', '0x20000ec4 - 0x1 Zero RW 5 .bss real.o\nExecution Region RW_FLAG')]) {
+    const a = EMV.parseMap(txt);
+    assert.ok(EMV.flashMap.findRegionAlerts(a.regions).some(entry => entry.region.name === 'RW_SHARED'));
+    assert.strictEqual(EMV.ramUsage(a.totals),3440);
+  }
+});
+
+test('Reservation alone in pasted map excerpt has no active RAM or tight warning', () => {
+  const a = EMV.parseMap(minimal.slice(minimal.indexOf('Execution Region RW_SHARED')).split('Image component')[0]);
+  assert.strictEqual(a.kind,'armcc');
+  assert.strictEqual(EMV.ramUsage(a.totals),0);
+  assert.strictEqual(a.totals.reservedRam,260);
+  assert.deepStrictEqual(EMV.flashMap.findRegionAlerts(a.regions),[]);
+});
+
+test('Execution-only map can populate Flash at zero without any section rows', () => {
+  const a = EMV.parseMap('Execution Region CODE (Exec base: 0x0, Size: 0x100, Max: 0x4000)');
+  const ctx = EMV.buildMemoryContext([a]);
+  const model = EMV.flashMap.buildFlashSegments([{analysis:a}],ctx);
+  assert.strictEqual(ctx.flashBase,0);
+  assert.strictEqual(ctx.flashTotal,16384);
+  assert.strictEqual(model.segments[0].cat,'code');
+  assert.strictEqual(model.segments[0].end,256);
+});
+
+test('Overlaid RAM regions and RAM code are counted only once', () => {
+  const a = EMV.parseMap(minimal + '\nExecution Region FUNC (Exec base: 0x20000000, Size: 0x20, Max: 0x80)\n 0x20000000 0x100 0x20 Code RO 9 .ramfunc main.o');
+  assert.strictEqual(a.totals.ramfunc,32);
+  assert.strictEqual(EMV.ramUsage(a.totals),3184);
+  assert.deepStrictEqual(sramCounts(a), {firmware:3184, reserved:260, free:652});
+});
+
+test('Manual overrides win and unrelated siblings cannot expand a zero-based device', () => {
+  const inputs = [EMV.parseMap(minimal),EMV.parseMap(fixture('armcc-edge.map'))];
+  const ctx = EMV.buildMemoryContext(inputs);
+  assert.strictEqual(ctx.flashTotal,32768);
+  assert.strictEqual(ctx.ramTotal,4096);
+  const manual = EMV.buildMemoryContext(inputs, {forceRamSize:true, ramTotalKB:8, flashBaseHex:'0x00000000'});
+  assert.strictEqual(manual.ramTotal,8192);
+  assert.strictEqual(manual.ramSource,'settings');
+  const panel = EMV.buildMemoryContext(inputs, {forceRamSize:true,ramTotalKB:8}, {ramTotalKB:4});
+  assert.strictEqual(panel.ramTotal,4096);
+  assert.strictEqual(panel.ramSource,'manual');
+});
+
+test('No summary keeps object totals. Missing map bounds can use the selected scatter file', () => {
+  const a = EMV.parseMap(minimal.split('  Total RO')[0]);
+  assert.strictEqual(a.totals.rom,15979);
+  const b = EMV.parseMap('Memory Map of the image\nTotal ROM Size 100\nTotal RW Size 40',{scatter:scatter.memory});
+  assert.strictEqual(EMV.ramUsage(b.totals),40);
+  assert.strictEqual(EMV.buildMemoryContext([b]).flashBase,0);
+  assert.strictEqual(EMV.buildMemoryContext([b]).ramSource,'minimal.sct');
+});
+
+test('A module starting at address zero retains that address across later data sections', () => {
+  const a = EMV.parseMap(minimal);
+  assert.strictEqual(a.modules[0].address, 0);
+  assert.deepStrictEqual(EMV.estimateUsage([a], EMV.buildMemoryContext([a])), {flashUsed:15980, ramUsed:3184});
+});
+
+test('Missing bounds and the unbounded Max sentinel use scatter limits or labeled settings', () => {
+  const a = EMV.parseMap('Execution Region FLASH (Base: 0x0, Size: 0x40, Max: 0xffffffff)');
+  const ctx = EMV.buildMemoryContext([a], {flashTotalKB:16});
+  assert.strictEqual(ctx.flashTotal,16384);
+  assert.strictEqual(ctx.flashBase,0);
+  assert.ok(ctx.source.includes('settings'));
+  const b = EMV.parseMap('Execution Region RW_IRAM1 (Exec base: 0x20000000, Size: 0x40, Max: 0xffffffff)',
+    {scatter:scatter.memory});
+  assert.strictEqual(EMV.buildMemoryContext([b]).ramTotal,4096);
+  assert.strictEqual(EMV.buildMemoryContext([b]).ramSource,'minimal.sct');
+});
+
+test('Changing only the scatter file does not mutate a cached map or mask later real use', () => {
+  const text = minimal.replaceAll('anon$$obj.o','other.o');
+  const cached = EMV.parseMap(text);
+  const reserved = EMV.parseMap(text, {scatter:scatter.memory});
+  assert.strictEqual(EMV.ramUsage(reserved.totals),3184);
+  assert.strictEqual(EMV.ramUsage(cached.totals),3440);
+  assert.strictEqual(EMV.ramUsage(EMV.parseMap(text).totals),3440);
+});
+
+test('Removing the synthetic BSS keeps other bytes belonging to the same anonymous object', () => {
+  const a = EMV.parseMap(minimal.replace('0 0 0 0 256 0 anon', '0 0 0 0 264 0 anon'));
+  assert.strictEqual(a.modules.find(m => m.name === 'anon$$obj.o').zi,8);
+});
+
 if (failed) {
   console.error('\n' + failed + ' test(s) failed, ' + passed + ' passed.');
   process.exit(1);

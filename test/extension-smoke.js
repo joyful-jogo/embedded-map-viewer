@@ -13,10 +13,12 @@ const Module = require('module');
 const project = path.join(__dirname, '..');
 const commands = Object.create(null);
 const messages = [];
+const links = [];
 let webviewMessageHandler = null;
 let statusItem = null;
 let lastPanel = null;
 let tabsHandler = null;
+let provider, fileChanged;
 
 function disposable() {
   return { dispose() {} };
@@ -38,6 +40,10 @@ function joinPath(base, ...parts) {
 }
 
 const vscode = {
+  env: {
+    language: 'en',
+    openExternal: async (uri) => { links.push(uri.toString()); return true; }
+  },
   Uri: {
     file: makeUri,
     joinPath,
@@ -80,7 +86,7 @@ const vscode = {
       };
       return statusItem;
     },
-    registerCustomEditorProvider: () => disposable(),
+    registerCustomEditorProvider: (_, value) => { provider = value; return disposable(); },
     createWebviewPanel: () => {
       const panel = {
         visible: true,
@@ -116,7 +122,7 @@ const vscode = {
     onDidSaveTextDocument: () => disposable(),
     onDidChangeConfiguration: () => disposable(),
     createFileSystemWatcher: () => ({
-      onDidChange: () => disposable(),
+      onDidChange: (fn) => { fileChanged = fn; return disposable(); },
       onDidCreate: () => disposable(),
       onDidDelete: () => disposable(),
       dispose() {}
@@ -128,7 +134,11 @@ const vscode = {
       commands[id] = handler;
       return disposable();
     },
-    executeCommand: async () => undefined
+    async executeCommand(command, uri, viewType) {
+      if (command === 'vscode.openWith' && viewType === 'embeddedMapViewer.map') {
+        await provider.resolveCustomEditor(provider.openCustomDocument(uri), vscode.window.createWebviewPanel());
+      }
+    }
   }
 };
 
@@ -190,6 +200,43 @@ Module._load = function (request, parent, isMain) {
   assert.strictEqual(linkerInit.payload.documents[0].uri, linkerUri.toString(),
     'opening a linker script after a build log must display the linker script');
   assert.notStrictEqual(lastPanel, logPanel, 'different files should not reuse a stale panel');
+
+  messages.length = 0;
+  const m0Uri = makeUri(path.join(project, 'test', 'fixtures', 'm0', 'minimal.map'));
+  await commands['embeddedMapViewer.open'](m0Uri);
+  await webviewMessageHandler({ type: 'ready' });
+  const m0 = messages.find(m => m.type === 'init').payload;
+  assert.strictEqual(m0.context.flashBase, 0);
+  assert.strictEqual(m0.context.ramTotal, 4096);
+  assert.strictEqual(m0.usage.ramUsed, 3184);
+  assert.strictEqual(m0.usage.flashUsed, 15980);
+  assert.ok(m0.documents[0].scatter.regions.some(r => r.empty));
+  assert.ok(lastPanel.webview.html.includes('id="btn-feedback"'));
+  assert.strictEqual(links.length, 0);
+  await commands['embeddedMapViewer.feedback']();
+  vscode.env.language = 'zh-cn';
+  await webviewMessageHandler({ type: 'feedback', url: 'https://invalid.example/', body: 'secret' });
+  assert.strictEqual(links.length, 2);
+  for (const link of links) {
+    const url = new URL(link);
+    assert.strictEqual(url.origin + url.pathname, require('../package.json').bugs.url + '/new');
+    assert.deepStrictEqual([...url.searchParams.keys()], ['body']);
+    const body = url.searchParams.get('body');
+    assert.ok(body.includes(require('../package.json').version));
+    assert.ok(!/secret|minimal\.(map|sct)|RW_SHARED|anon|main\.o|fixtures/i.test(body));
+  }
+  assert.ok(links.map(link => new URL(link).searchParams.get('body'))[1].includes('脱敏'));
+  vscode.window.tabGroups.activeTabGroup.activeTab = { input: { uri: m0Uri } };
+  tabsHandler();
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  assert.ok(statusItem.text.includes('RAM 3.1/4 KB'), statusItem.text);
+  assert.ok(statusItem.tooltip.value.includes('3,184 B'));
+
+  messages.length = 0;
+  fileChanged(makeUri(path.join(project, 'test', 'fixtures', 'm0', 'minimal.sct')));
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.ok(messages.some(m => m.type === 'init' && m.payload.reason === 'linker' &&
+    m.payload.activeUri === m0Uri.toString()), 'script changes refresh even when the map text has not changed');
 
   const sampleUri = makeUri(path.join(project, 'samples', 'Application.map'));
   vscode.window.tabGroups.activeTabGroup.activeTab = { input: { uri: sampleUri } };

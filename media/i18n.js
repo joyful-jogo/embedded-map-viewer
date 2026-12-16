@@ -3,6 +3,22 @@
   'use strict';
   var EMV = root.EMV || (root.EMV = {});
   var zh = {
+  "Layout source": "来源",
+  "{pct} used · {free} region headroom": "已用 {pct} · 区域余量 {free}",
+  "Some regions fall outside this view": "有区域超出所选范围",
+  "{count} pages · hover for details · click to filter modules touching a page.": "共 {count} 页 · 悬停查看详情，点击筛选关联模块。",
+  "Feedback": "意见反馈",
+  "Open a public GitHub issue draft. No project data is attached.": "打开公开的 GitHub 反馈草稿，不附带工程数据",
+  "Open Feedback in VS Code.": "请在 VS Code 中打开意见反馈。",
+  "Override SRAM capacity for this view": "手动设置当前视图的 SRAM 容量",
+  "Execution spans incl. padding": "执行区含对齐填充",
+  "Raw RW": "链接器原始 RW",
+  "Padding / other": "填充及其他",
+  "Excluded from firmware": "不计入固件占用",
+  "map load region": ".map 加载区",
+  "map execution region": ".map 执行区",
+  "manual": "手动选择",
+  "settings": "扩展设置",
   "Waiting for a map file…": "等待打开 Map 文件…",
   "View options": "视图选项",
   "Layout mode": "布局模式",

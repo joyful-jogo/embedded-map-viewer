@@ -118,12 +118,18 @@ function invalidateMapCache(uri) {
 
 function getSettings() {
   const config = vscode.workspace.getConfiguration(EXTENSION_ID);
+  const configured = (key) => {
+    const info = config.inspect && config.inspect(key);
+    return !!info && [info.workspaceFolderValue, info.workspaceValue, info.globalValue].some(Number.isFinite);
+  };
   return {
+    forceFlashSize: configured('flashTotalKB'),
+    forceRamSize: configured('ramTotalKB'),
     flashTotalKB: config.get('flashTotalKB', 128),
     flashBaseHex: config.get('flashBaseHex', 'auto'),
     flashPageSizeBytes: config.get('flashPageSizeBytes', 1024),
     ramTotalKB: config.get('ramTotalKB', 32),
-    ramBaseHex: config.get('ramBaseHex', '0x20000000'),
+    ramBaseHex: config.get('ramBaseHex', 'auto'),
     customPartitions: config.get('customPartitions', []),
     autoDetectLinkerScripts: config.get('autoDetectLinkerScripts', true),
     statusBarEnabled: config.get('statusBarEnabled', true),
@@ -147,6 +153,8 @@ function docPayload(doc) {
     demo: !!doc.demo,
     encoding: doc.encoding || 'utf-8',
     readOnly: doc.readOnly !== false,
+    scatter: doc.scatter,
+    linker: doc.linker,
     kind: doc.analysis ? doc.analysis.kind : 'unknown'
   };
 }
@@ -273,21 +281,26 @@ async function findLinkerScripts(activeUri) {
   return result;
 }
 
-function linkerAnalyses(linkers) {
-  const result = [];
-  for (const linker of linkers) {
-    const analysis = {
-      kind: 'linker',
-      name: linker.name,
-      memory: linker.memory,
-      sections: [],
-      modules: [],
-      totals: {},
-      warnings: []
-    };
-    result.push(analysis);
+// Prefer the matching script. Ambiguous workspace scans must never silence a warning.
+function applyCompanion(doc, linkers) {
+  const arm = doc.analysis.kind === 'armcc';
+  if (!arm && doc.analysis.kind !== 'gcc') return;
+  const stem = (name) => path.parse(name).name.toLowerCase();
+  const candidates = linkers.filter((l) => (arm ? /\.sct$/i : /\.ld$/i).test(l.name));
+  const sameName = candidates.filter((l) => stem(l.name) === stem(doc.name));
+  const local = candidates.filter((l) => l.sameDirectory);
+  const match = sameName.find((l) => l.sameDirectory) ||
+    (sameName.length === 1 ? sameName[0] : local.length === 1 ? local[0] : null);
+  if (!match) return;
+  if (arm) {
+    doc.scatter = match.memory;
+    // Rebuild from the original text so a deleted or edited .sct never
+    // changes the cached, map-only result.
+    doc.analysis = EMV.parseMap(doc.text, { name: doc.name, uri: doc.uri, scatter: doc.scatter });
+  } else if (!doc.analysis.memory.flash) {
+    doc.linker = match.memory;
+    doc.analysis = Object.assign({}, doc.analysis, { memory: match.memory });
   }
-  return result;
 }
 
 function themeName() {
@@ -303,11 +316,9 @@ async function buildFilePayload(activeUri, options) {
   const siblings = await collectSiblingDocuments(activeUri, settings);
   const docs = [active].concat(siblings);
   const linkers = await findLinkerScripts(activeUri);
-  const hasMapMemory = !!(active.analysis.memory && active.analysis.memory.flash);
-  const contextLinkers = hasMapMemory ? [] : linkers.filter((linker) => linker.sameDirectory).slice(0, 2);
-  const contextAnalyses = docs.map((d) => d.analysis).concat(linkerAnalyses(contextLinkers));
-  const context = EMV.buildMemoryContext(contextAnalyses, settings);
-  const usage = estimateUsage(docs.map((d) => d.analysis), context);
+  docs.forEach((doc) => applyCompanion(doc, linkers));
+  const context = EMV.buildMemoryContext(docs.map((d) => d.analysis), settings);
+  const usage = EMV.estimateUsage(docs.map((d) => d.analysis), context);
   return {
     mode: 'file',
     activeUri: active.uri,
@@ -355,7 +366,7 @@ function buildDemoPayload() {
   const demo = demoDocuments();
   const settings = EMV.getSampleSettings();
   const context = EMV.buildMemoryContext(demo.analyses, settings);
-  const usage = estimateUsage(demo.analyses, context);
+  const usage = EMV.estimateUsage(demo.analyses, context);
   return {
     mode: 'demo',
     activeUri: 'demo:application',
@@ -376,44 +387,6 @@ function buildDemoPayload() {
 /* -------------------------------------------------------------------------- */
 /* Usage estimation and formatting                                           */
 /* -------------------------------------------------------------------------- */
-
-function mergeIntervals(intervals) {
-  intervals.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const merged = [];
-  for (const interval of intervals) {
-    if (!merged.length || interval[0] > merged[merged.length - 1][1]) merged.push(interval.slice());
-    else merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], interval[1]);
-  }
-  return merged;
-}
-
-function estimateUsage(analyses, context) {
-  const base = context.flashBase;
-  const limit = base + context.flashTotal;
-  const intervals = [];
-  let ram = 0;
-  for (const analysis of analyses) {
-    if (!analysis) continue;
-    const sections = analysis.sections || [];
-    for (const section of sections) {
-      if (section.debug) continue;
-      let start = section.loadAddress;
-      if (start === undefined || start === null) start = section.execAddress;
-      if (!Number.isFinite(start) || !section.size) continue;
-      if (start < base || start >= limit) continue;
-      intervals.push([start, Math.min(start + section.size, limit)]);
-    }
-    if (analysis === analyses[0] && analysis.totals) {
-      ram = Math.max(ram, analysis.totals.ramWithRamfunc || (analysis.totals.rw || 0) + (analysis.totals.zi || 0));
-    }
-  }
-  const merged = mergeIntervals(intervals);
-  let union = merged.reduce((sum, i) => sum + (i[1] - i[0]), 0);
-  const first = analyses[0];
-  if (first && first.totals && first.totals.rom && union < first.totals.rom) union = first.totals.rom;
-  if (!ram && first && first.totals) ram = first.totals.ramWithRamfunc || first.totals.ram || 0;
-  return { flashUsed: Math.min(union, context.flashTotal), ramUsed: ram };
-}
 
 function humanBytes(bytes) {
   const n = Number(bytes) || 0;
@@ -495,12 +468,11 @@ async function updateStatusBar() {
     const active = await collectDocument(uri);
     const siblings = await collectSiblingDocuments(uri, settings);
     const docs = [active].concat(siblings);
+    const linkers = await findLinkerScripts(uri);
+    docs.forEach((doc) => applyCompanion(doc, linkers));
     const analyses = docs.map((d) => d.analysis);
-    const hasMapMemory = !!(active.analysis.memory && active.analysis.memory.flash);
-    const linkers = hasMapMemory ? [] : await findLinkerScripts(uri);
-    const contextLinkers = hasMapMemory ? [] : linkers.filter((linker) => linker.sameDirectory).slice(0, 2);
-    const context = EMV.buildMemoryContext(analyses.concat(linkerAnalyses(contextLinkers)), settings);
-    const usage = estimateUsage(analyses, context);
+    const context = EMV.buildMemoryContext(analyses, settings);
+    const usage = EMV.estimateUsage(analyses, context);
     if (generation !== statusGeneration) return;
     if (!context.flashTotal) {
       statusBarItem.hide();
@@ -533,6 +505,10 @@ function buildStatusTooltip(active, docs, context, usage, flashPct, ramPct) {
   md.appendText('Flash: ' + humanBytes(usage.flashUsed) + ' / ' + humanBytes(context.flashTotal) + ' (' + flashPct.toFixed(1) + '%)');
   md.appendText('\nFree: ' + humanBytes(Math.max(0, context.flashTotal - usage.flashUsed)));
   md.appendText('\nSRAM: ' + humanBytes(usage.ramUsed) + ' / ' + humanBytes(context.ramTotal) + ' (' + ramPct.toFixed(1) + '%)');
+  md.appendText(' · ' + usage.ramUsed.toLocaleString('en-US') + ' B');
+  if (active.analysis.totals.reservedRam) {
+    md.appendText('\nReserved SRAM: ' + humanBytes(active.analysis.totals.reservedRam));
+  }
   md.appendText('\nActive: ' + active.name);
   if (docs.length > 1) {
     md.appendText('\nOverlaid images: ' + docs.slice(1).map((d) => d.name).join(', '));
@@ -856,6 +832,10 @@ class ViewerController {
       await this.load('manual');
       return;
     }
+    if (message.type === 'feedback') {
+      await openFeedback();
+      return;
+    }
     if (message.type === 'openSettings') {
       await vscode.commands.executeCommand('workbench.action.openSettings', EXTENSION_ID);
       return;
@@ -875,7 +855,7 @@ class ViewerController {
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
     this.refreshTimer = setTimeout(() => {
       this.refreshTimer = null;
-      this.load(text === undefined ? 'save' : 'edit', text).catch((error) => output.appendLine('[refresh] ' + error.message));
+      this.load(!uri ? 'linker' : text === undefined ? 'save' : 'edit', text).catch((error) => output.appendLine('[refresh] ' + error.message));
     }, 350);
   }
 
@@ -904,7 +884,7 @@ class MapEditorProvider {
   resolveCustomEditor(document, webviewPanel, token) {
     const controller = new ViewerController(webviewPanel, this.rootUri, document.uri, { demo: false, editor: true });
     lastMapUri = document.uri;
-    controller.start();
+    return controller.start();
   }
 }
 
@@ -1031,10 +1011,14 @@ async function refreshActive() {
 async function collectWorkspaceSummaries() {
   const maps = await vscode.workspace.findFiles('**/*.map', '**/{node_modules,.git,out,dist}/**', MAX_WORKSPACE_MAPS);
   const summaries = [];
+  const scripts = new Map();
   for (const uri of maps) {
     try {
-      const entry = await readMapCached(uri);
-      summaries.push(EMV.summarize(entry.analysis, { top: 8 }));
+      const doc = await collectDocument(uri);
+      const dir = path.dirname(uri.fsPath);
+      if (!scripts.has(dir)) scripts.set(dir, await findLinkerScripts(uri));
+      applyCompanion(doc, scripts.get(dir));
+      summaries.push(EMV.summarize(doc.analysis, { top: 8 }));
     } catch (error) {
       output.appendLine('[compare] skipped ' + uri.fsPath + ': ' + error.message);
     }
@@ -1068,6 +1052,22 @@ async function compareWorkspace(preferredController) {
 /* Activation                                                                */
 /* -------------------------------------------------------------------------- */
 
+async function openFeedback() {
+  const zh = /^zh/i.test(vscode.env.language || '');
+  const template = zh
+    ? '此反馈将公开。请删除公司、路径、文件名和符号名，仅使用自造的最小示例。\n\n问题或建议\n\n复现步骤（可附脱敏的 .map / .sct 片段）\n\n实际结果\n\n期望结果'
+    : 'Public issue. Remove company, path, file and symbol names. Use a synthetic minimal example.\n\nProblem or suggestion\n\nSteps (optional sanitized .map / .sct excerpt)\n\nActual result\n\nExpected result';
+  const body = template + '\n\nEmbedded Map Viewer ' + getVersion();
+  // The destination and content are independent of the current document and webview message.
+  const url = require('./package.json').bugs.url + '/new?body=' + encodeURIComponent(body);
+  try {
+    if (await vscode.env.openExternal(vscode.Uri.parse(url))) return;
+  } catch (error) {
+    output.appendLine('[feedback] Unable to open the browser.');
+  }
+  vscode.window.showWarningMessage((zh ? '无法打开浏览器，请访问 ' : 'Open in your browser: ') + require('./package.json').bugs.url);
+}
+
 function activate(context) {
   extensionUri = context.extensionUri;
   output = vscode.window.createOutputChannel('Embedded Map Viewer');
@@ -1085,6 +1085,7 @@ function activate(context) {
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand('embeddedMapViewer.open', (argument) => openVisualization(argument)));
+  context.subscriptions.push(vscode.commands.registerCommand('embeddedMapViewer.feedback', openFeedback));
   context.subscriptions.push(vscode.commands.registerCommand('embeddedMapViewer.openSample', () => openDemo()));
   context.subscriptions.push(vscode.commands.registerCommand('embeddedMapViewer.openText', (argument) => showOriginalText(normalizeUri(argument) || lastMapUri, false)));
   context.subscriptions.push(vscode.commands.registerCommand('embeddedMapViewer.refresh', () => refreshActive()));
@@ -1131,6 +1132,12 @@ function activate(context) {
   context.subscriptions.push(watcher);
   const onExternalChange = (uri) => {
     invalidateMapCache(uri);
+    if (/\.(ld|sct)$/i.test(uri.fsPath)) {
+      linkerCache.clear();
+      for (const controller of controllers) {
+        if (controller.uri && isMapUri(controller.uri)) controller.refreshFromSave();
+      }
+    }
     for (const controller of controllers) {
       if (controller.uri && controller.uri.toString() === uri.toString()) {
         controller.refreshFromSave(uri);
@@ -1140,10 +1147,7 @@ function activate(context) {
   };
   context.subscriptions.push(watcher.onDidChange(onExternalChange));
   context.subscriptions.push(watcher.onDidCreate(onExternalChange));
-  context.subscriptions.push(watcher.onDidDelete((uri) => {
-    invalidateMapCache(uri);
-    scheduleStatusUpdate();
-  }));
+  context.subscriptions.push(watcher.onDidDelete(onExternalChange));
 
   scheduleStatusUpdate();
 }

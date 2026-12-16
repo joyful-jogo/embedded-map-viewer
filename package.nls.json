@@ -3,5 +3,6 @@
   "command.openSample": "Open Built-in Demo",
   "command.openText": "View Original Text",
   "command.refresh": "Refresh Analysis",
-  "command.compareWorkspace": "Compare All Workspace Maps"
+  "command.compareWorkspace": "Compare All Workspace Maps",
+  "command.feedback": "Send Feedback (GitHub Issues)"
 }

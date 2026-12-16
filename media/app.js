@@ -52,7 +52,7 @@
     settings: {},
     context: null,
     usage: { flashUsed: 0, ramUsed: 0 },
-    overrides: { flashTotalKB: null, pageSize: null },
+    overrides: {},
     modules: [],
     symbols: [],
     sections: [],
@@ -203,8 +203,8 @@
         return bd - ad;
       }
       if (dir === 'address-asc') {
-        av = a.address === undefined || a.address === null || !a.address ? Infinity : a.address;
-        bv = b.address === undefined || b.address === null || !b.address ? Infinity : b.address;
+        av = !Number.isFinite(a.address) ? Infinity : a.address;
+        bv = !Number.isFinite(b.address) ? Infinity : b.address;
         return av - bv || String(a.name).localeCompare(String(b.name));
       }
       av = metricValue(a);
@@ -403,7 +403,8 @@
     var analysis;
     if (/\.ld$/i.test(name)) analysis = EMV.parseLinkerScript(doc.text, name);
     else if (/\.sct$/i.test(name)) analysis = EMV.parseScatterFile(doc.text, name);
-    else analysis = EMV.parseMap(doc.text, { name: name, uri: doc.uri || '' });
+    else analysis = EMV.parseMap(doc.text, { name: name, uri: doc.uri || '', scatter: doc.scatter });
+    if (doc.linker) analysis.memory = doc.linker;
     analysis.name = name;
     analysis.uri = doc.uri || '';
     analysis.parsedAt = Date.now();
@@ -416,7 +417,7 @@
     var snapshot = {
       at: analysis.parsedAt || Date.now(),
       rom: analysis.totals.rom || 0,
-      ram: analysis.totals.ramWithRamfunc || analysis.totals.ram || 0
+      ram: EMV.ramUsage(analysis.totals)
     };
     var last = list[list.length - 1];
     if (last && last.rom === snapshot.rom && last.ram === snapshot.ram) return;
@@ -485,7 +486,7 @@
     history.push({
       label: 'Current',
       rom: analysis.totals.rom || 0,
-      ram: analysis.totals.ramWithRamfunc || analysis.totals.ram || 0
+      ram: EMV.ramUsage(analysis.totals)
     });
     state.trendBuilds = history;
   }
@@ -496,47 +497,8 @@
     state.activeAnalysis = active.analysis;
     var ordered = [active].concat(state.docs.filter(function (doc) { return doc !== active; }));
     var analyses = ordered.map(function (doc) { return doc.analysis; }).filter(Boolean);
-    var linkers = [];
-    if (state.payload && state.payload.linkers && !(active.analysis.memory && active.analysis.memory.flash)) {
-      state.payload.linkers.filter(function (linker) { return linker.sameDirectory; }).slice(0, 2).forEach(function (linker) {
-        linkers.push({ kind: 'linker', name: linker.name, memory: linker.memory, sections: [], modules: [], totals: {}, warnings: [] });
-      });
-    }
-    state.context = EMV.buildMemoryContext(analyses.concat(linkers), state.settings, state.overrides);
-    state.usage = computeUsage(analyses, state.context);
-  }
-
-  function computeUsage(analyses, context) {
-    var base = context.flashBase;
-    var limit = base + context.flashTotal;
-    var intervals = [];
-    for (var d = 0; d < analyses.length; d += 1) {
-      var sections = analyses[d] && analyses[d].sections ? analyses[d].sections : [];
-      for (var s = 0; s < sections.length; s += 1) {
-        var section = sections[s];
-        if (section.debug) continue;
-        var address = section.loadAddress;
-        if (!Number.isFinite(address)) address = section.execAddress;
-        if (!Number.isFinite(address) || !section.size) continue;
-        if (address < base || address >= limit) continue;
-        intervals.push([address, Math.min(address + section.size, limit)]);
-      }
-    }
-    intervals.sort(function (a, b) { return a[0] - b[0]; });
-    var merged = [];
-    intervals.forEach(function (interval) {
-      var last = merged[merged.length - 1];
-      if (!last || interval[0] > last[1]) merged.push(interval.slice());
-      else last[1] = Math.max(last[1], interval[1]);
-    });
-    var union = merged.reduce(function (sum, interval) { return sum + (interval[1] - interval[0]); }, 0);
-    var active = state.activeAnalysis;
-    var rom = active && active.totals ? active.totals.rom || 0 : 0;
-    var ram = active && active.totals ? active.totals.ramWithRamfunc || active.totals.ram || 0 : 0;
-    return {
-      flashUsed: Math.min(context.flashTotal, Math.max(union, rom)),
-      ramUsed: Math.min(context.ramTotal, ram)
-    };
+    state.context = EMV.buildMemoryContext(analyses, state.settings, state.overrides);
+    state.usage = EMV.estimateUsage(analyses, state.context);
   }
 
   function rebuild() {
@@ -800,14 +762,21 @@
   }
 
   function updateFlashSelects() {
-    var select = D.$('flash-total-select');
+    updateCapacity('flash', [4, 8, 16, 32, 64, 128, 192, 256, 512, 768, 1024, 2048, 4096]);
+    updateCapacity('ram', [1, 2, 4, 8, 12, 16, 20, 24, 32, 48, 64, 96, 128, 192, 256, 512, 1024]);
+    var page = D.$('page-size-select');
+    if (page && state.context) page.value = String(state.context.pageSize);
+  }
+
+  function updateCapacity(type, values) {
+    var key = type + 'TotalKB';
+    var select = D.$(type + '-total-select');
     if (select && state.context) {
-      var values = [32, 64, 128, 192, 256, 512, 768, 1024, 2048, 4096];
-      var currentKB = Math.round(state.context.flashTotal / 1024);
+      var currentKB = state.context[type + 'Total'] / 1024;
       if (values.indexOf(currentKB) === -1) values.push(currentKB);
       values.sort(function (a, b) { return a - b; });
       D.clear(select);
-      var auto = D.create('option', '', tr('Auto') + ' · ' + currentKB + ' KB');
+      var auto = D.create('option', '', tr('Auto') + (state.overrides[key] ? '' : ' · ' + D.fmtBytes(state.context[type + 'Total'])));
       auto.value = 'auto';
       select.appendChild(auto);
       values.forEach(function (kb) {
@@ -815,11 +784,7 @@
         option.value = String(kb);
         select.appendChild(option);
       });
-      select.value = state.overrides.flashTotalKB ? String(state.overrides.flashTotalKB) : 'auto';
-    }
-    var page = D.$('page-size-select');
-    if (page && state.context) {
-      page.value = String(state.context.pageSize);
+      select.value = state.overrides[key] ? String(state.overrides[key]) : 'auto';
     }
   }
 
@@ -845,8 +810,7 @@
     }
     if (state.docs.length > 1) chip('Images', String(state.docs.length));
     if (state.payload && state.payload.mode === 'demo') chip('Built-in demo', '', false);
-    if (state.context && state.context.autoDetected) chip('Context', tr('auto-detected'));
-    if (state.payload && state.payload.linkers && state.payload.linkers.length) chip('Linker', state.payload.linkers.length + ' scanned');
+    if (state.payload && state.payload.linkers && state.payload.linkers.length) chip('Linker', tr('{count} scanned', { count: state.payload.linkers.length }));
     if (state.baselineAnalysis) chip('Baseline', tr('previous build'));
     if (state.pageFilter) chip('Page filter', D.hex(state.pageFilter.start, 8) + '–' + D.hex(state.pageFilter.end, 8), false);
     if (active.analysis.warnings && active.analysis.warnings.length) {
@@ -955,6 +919,7 @@
     options = options || {};
     var doc = state.docs.find(function (candidate) { return candidate.uri === uri; });
     if (!doc) return;
+    if (state.activeUri !== doc.uri) state.overrides = {};
     state.activeUri = doc.uri;
     state.activeAnalysis = doc.analysis;
     state.baselineAnalysis = state.baselines.get(uri) || null;
@@ -1032,7 +997,7 @@
     state.settings = Object.assign({}, payload.settings || {});
     state.fatal = '';
     if (!same) {
-      state.overrides = { flashTotalKB: null, pageSize: null };
+      state.overrides = {};
       state.pageFilter = null;
       state.pathIds = [];
       state.expanded = new Set();
@@ -1293,21 +1258,26 @@
       if (!hasHost) { toast('Open VS Code settings to change chip context.'); return; }
       vscode.postMessage({ type: 'openSettings' });
     });
+    D.$('btn-feedback').addEventListener('click', function () {
+      if (!hasHost) { toast(tr('Open Feedback in VS Code.')); return; }
+      vscode.postMessage({ type: 'feedback' });
+    });
     var exportButton = D.$('btn-export');
     if (exportButton) exportButton.addEventListener('click', exportCsv);
     var exportTable = D.$('btn-export-table');
     if (exportTable) exportTable.addEventListener('click', exportCsv);
-    var flashTotal = D.$('flash-total-select');
-    if (flashTotal) flashTotal.addEventListener('change', function () {
-      if (flashTotal.value === 'auto') state.overrides.flashTotalKB = null;
-      else state.overrides.flashTotalKB = Number(flashTotal.value) || null;
-      state.pageFilter = null;
-      applyContext();
-      renderAll();
+    ['flash', 'ram'].forEach(function (type) {
+      var select = D.$(type + '-total-select');
+      select.addEventListener('change', function () {
+        state.overrides[type + 'TotalKB'] = Number(select.value) || null;
+        state.pageFilter = null;
+        applyContext();
+        renderAll();
+      });
     });
     var pageSize = D.$('page-size-select');
     if (pageSize) pageSize.addEventListener('change', function () {
-      state.overrides.pageSize = Number(pageSize.value) || null;
+      state.overrides.flashPageSizeBytes = Number(pageSize.value) || null;
       state.pageFilter = null;
       applyContext();
       renderAll();

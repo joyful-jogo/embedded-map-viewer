@@ -138,7 +138,20 @@ The viewer reads the map's load/execution regions and, when enabled, scans the
 current folder and workspace for `.ld` / `.sct` files. Sibling `.map` files in
 the same folder (for example a bootloader and an application) are overlaid on
 the same physical flash address bar. The page controls can override flash
-capacity and page size without changing settings.
+and SRAM capacities and flash page size without changing settings.
+
+A linker range can cover just part of a chip. Set explicit capacities in VS Code
+for persistent hardware limits. Reset the settings to resume detection. A zero
+Flash origin is valid. Missing limits use a labeled settings fallback.
+The viewer prefers the same script stem in the same folder, then a unique
+matching stem, then a single local script. It skips ambiguous matches.
+
+#### 4. Send feedback
+
+Choose **Feedback** next to **Export CSV**, or run **Embedded Map Viewer**
+→ **Send Feedback (GitHub Issues)**. This opens a public issue draft with
+a template and extension version. No project details are added automatically.
+Use synthetic examples, review the draft and submit it yourself.
 
 ### Configuration
 
@@ -146,11 +159,11 @@ All settings live under `embeddedMapViewer.*` in `settings.json`.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `flashTotalKB` | `128` | Fallback flash capacity. A valid map/linker region or the in-page selector takes precedence. |
+| `flashTotalKB` | `128` | Fallback Flash capacity. Explicit values override detected limits. |
 | `flashBaseHex` | `"auto"` | `"auto"` or an explicit base such as `0x08000000` / `0x00000000`. |
 | `flashPageSizeBytes` | `1024` | Physical page/sector size: 512, 1024, 2048, 4096, 8192 or 16384 bytes. |
-| `ramTotalKB` | `32` | Fallback SRAM capacity. |
-| `ramBaseHex` | `"0x20000000"` | SRAM base address. |
+| `ramTotalKB` | `32` | Fallback SRAM capacity. Explicit values override detected limits. |
+| `ramBaseHex` | `"auto"` | Detected SRAM origin, defaulting to `0x20000000`. |
 | `customPartitions` | `[]` | Bootloader, EEPROM/FEE, calibration, OTA, reserved or data partitions. |
 | `autoDetectLinkerScripts` | `true` | Scan `.ld` / `.sct` and infer memory context. |
 | `statusBarEnabled` | `true` | Live flash/SRAM water level in the status bar. |
@@ -192,7 +205,7 @@ Code (inc. data)   RO Data   RW Data   ZI Data   Debug   Object Name
 ```
 
 The first column **already contains** the second `inc. data` column. Embedded
-Map Viewer never adds column 2 to column 1. Calculations are:
+Map Viewer never adds column 2 to column 1. The component formulas are:
 
 ```
 ROM = Code + RO Data + RW Data
@@ -218,11 +231,24 @@ ramfunc, and the region itself is never labelled `(ramfunc)`. This avoids the
 classic false positive where an entire RAM region is reported as RAM-executed
 code.
 
-#### UNINIT is neutral
+#### Linker totals and physical RAM
 
-An execution region marked `UNINIT` (or a `.noinit` / `.uninit` section) is a
-fixed reservation. It gets the neutral **「预留空槽 / 固定保留」** state even at
-0% or 100%. It never raises the red “tight” alert.
+The ROM card uses `Total ROM Size` when present. For an uncompressed image
+the difference from `Total RO Size` is the initialized RW load contribution.
+A size difference alone never establishes compression.
+
+Physical RAM is the union of live execution ranges, including alignment
+and RAM code once. Component rankings retain individual object sizes.
+The original `Total RW Size` remains visible for comparison. The SRAM
+panel subtracts both live and reserved ranges from available capacity.
+A region's own headroom uses its individual linker limit.
+
+#### EMPTY and UNINIT reservations
+
+A matching scatter region with `EMPTY` or `UNINIT` is a fixed slot.
+The viewer also recognizes a single region-sized Zero section named
+`<region>.bss` from `anon$$obj.o` at the region base. A full region by
+itself is never sufficient evidence. Fixed slots do not raise usage alerts.
 
 #### GNU LD
 
@@ -407,16 +433,32 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\package_vsix.ps1 -Install
 - 页面内 **View Original Text** 可回到普通文本编辑器；
 - 同一入口也支持 `.ld` / `.sct`、`.log` 构建日志、`.csv` 表格和 `.txt` 文本。
 
+### 反馈与芯片布局
+
+点击顶部「导出 CSV」左侧的「意见反馈」，也可以在命令面板搜索「意见反馈」。
+浏览器会打开 GitHub Issues 草稿，预填插件版本和问题模板。提交后内容公开。
+请使用自造的最小示例。插件不附带工程数据，也不会代为提交。
+
+Flash 基址可以为 `0x00000000`。自动模式按链接区域推导范围，局部镜像的范围可能小于芯片容量。
+优先选择同目录同名脚本，其次选择唯一同名脚本或同目录唯一脚本。存在歧义时跳过匹配。
+页面可临时选择 Flash 和 SRAM 容量。需要长期固定时，可在 VS Code 设置中指定
+`embeddedMapViewer.flashBaseHex`、`embeddedMapViewer.flashTotalKB` 和
+`embeddedMapViewer.ramTotalKB`。重置对应设置即可恢复自动推导。
+
 ### 核心解析规则（避免踩坑）
 
 1. **Keil 六列映射**：第 1 列 `Code` 已包含第 2 列 `inc. data`，绝不相加；
-   `ROM = Code + RO + RW`，`RAM = RW + ZI`。
+   组件统计采用 `ROM = Code + RO + RW` 和 `RAM = RW + ZI`。概览优先显示链接器的
+   `Total ROM Size`。未压缩时，RO 与总 ROM 的差值对应 RW 装载量。
+   RAM 总量取实际执行区间的并集，包含对齐填充，RAM 中执行的代码只算一次。
+   原始 `Total RW Size` 单列供核对。
 2. **ramfunc 精确判定**：仅当段位于 RAM 执行区（`base >= 0x20000000`），且
    段名含 `ramfunc/fast/itcm`（且为可执行段）、`Type === Ven`、或
    `Code + RO` 时才计入。`RW_IRAM1` 开头的启动文件 `Code RW` 不会误判；
    Region 也不会被标成 `(ramfunc)`。
-3. **UNINIT 预留区中性化**：固定保留槽显示「预留空槽 / 固定保留」，即使
-   0% 或 100% 也不触发红色紧张告警。
+3. **固定预留**。识别 `EMPTY`、`UNINIT` 和链接器生成的独占占位段。固定预留不触发告警，
+   也不占用固件统计。全片空闲量扣除固件与预留，单个区域余量按该区域上限计算。
+   例如 4 KiB 中，固件用 3,184 B，两个槽位预留 256 B 和 4 B，全片剩余 652 B。
 4. **UTF-8 优先**：读取文本时若出现替换符 `\uFFFD`，自动用 GBK 重新解码。
 5. **安全渲染**：所有 map/符号/路径/分区名称只通过 `textContent` /
    `createTextNode` 进入 DOM；前端不使用 `innerHTML` 拼接任何不可信文本。

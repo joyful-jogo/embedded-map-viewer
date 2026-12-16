@@ -3,6 +3,21 @@
 All notable changes to **Embedded Map Viewer** are documented here.
 The format follows Keep a Changelog and the project uses semantic versioning.
 
+## [0.3.0] - 2026-12-16
+
+### Added
+
+- Open a bilingual GitHub Issues draft from the dashboard or command palette. The draft only contains a template and the extension version.
+- Select SRAM capacity per view. Explicit capacity settings take priority over automatic detection. Reset them to use linker limits.
+
+### Fixed
+
+- Preserve zero-based Flash and module addresses. Use matching scatter limits when available and identify fallback sources.
+- Distinguish reported RO, initialized RW and total ROM. Show compression only with explicit linker evidence.
+- Count live RAM execution spans including padding and overlapping RAM code once across the dashboard, build comparisons and status bar.
+- Keep EMPTY placeholders and UNINIT slots separate from both firmware and free SRAM. Refresh after linker-script changes.
+- Populate the page-size selector and apply the selected size to the page grid.
+
 ## [0.2.1] - 2026-12-13
 
 ### Changed

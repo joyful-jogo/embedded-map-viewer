@@ -28,6 +28,10 @@
     return D;
   }
 
+  function sourceText(source) {
+    return String(source || 'settings').split(' / ').map(function (item) { return tr(item); }).join(' / ');
+  }
+
   function bootDocument(doc) {
     return /boot|loader|iap|bl_/i.test(String(doc.name || doc.uri || ''));
   }
@@ -80,6 +84,7 @@
       if (!analysis) continue;
       var sections = analysis.sections || [];
       var maxFlashEnd = start;
+      var firstRecord = records.length;
       var hasCompressed = (analysis.loadRegions || []).some(function (region) { return !!region.compressed; });
       for (var s = 0; s < sections.length; s += 1) {
         var section = sections[s];
@@ -105,6 +110,26 @@
           synthetic: false
         });
       }
+      // Fill gaps (including PAD) and maps with region headers but no section rows.
+      if (analysis.kind === 'armcc') {
+        var coverage = mergeIntervals(records.slice(firstRecord).map(function (r) { return [r.start, r.end]; }));
+        var spans = analysis.loadRegions.length ? analysis.loadRegions : analysis.regions.filter(function (r) { return !r.inRam; });
+        spans.forEach(function (r) {
+          if (!Number.isFinite(r.base) || !r.size || r.reserved || r.uninit) return;
+          var cursor = Math.max(start, r.base), stop = Math.min(end, r.base + r.size);
+          function gap(to) {
+            if (cursor >= to) return;
+            var category = bootDocument(doc) ? 'bootloader' : 'code';
+            records.push({ start: cursor, end: to, cat: category, category: category,
+              doc: doc.name, module: r.name, synthetic: true, section: null, partition: null });
+          }
+          coverage.forEach(function (pair) {
+            gap(Math.min(stop, pair[0]));
+            cursor = Math.max(cursor, pair[1]);
+          });
+          gap(stop);
+        });
+      }
       /* A GNU LD map usually gives VMA semantics only. Place the .data load
          image after the last flash section, clearly marked as estimated. */
       if (analysis.kind === 'gcc' && analysis.totals && analysis.totals.rw > 0) {
@@ -124,7 +149,7 @@
           });
         }
       }
-      if (!sections.length && analysis.totals && analysis.totals.rom > 0 && d === 0) {
+      if (firstRecord === records.length && !sections.length && analysis.totals && analysis.totals.rom > 0 && d === 0) {
         records.push({
           start: start,
           end: Math.min(end, start + analysis.totals.rom),
@@ -326,7 +351,7 @@
       var swatch = dom().create('span', 'legend-swatch');
       swatch.style.background = item.color;
       node.appendChild(swatch);
-      node.appendChild(dom().create('span', '', item.label));
+      node.appendChild(dom().create('span', '', tr(item.label)));
       if (item.bytes !== undefined) node.appendChild(dom().create('span', 'legend-value', dom().fmtBytes(item.bytes)));
       host.appendChild(node);
     });
@@ -415,8 +440,8 @@
     if (note) {
       var overlays = state.analyses.length > 1 ? ' · ' + state.analyses.length + ' images overlaid' : '';
       note.textContent = 'FLASH ' + dom().hex(context.flashBase, 8) + ' … ' + dom().hex(context.flashBase + context.flashTotal, 8) +
-        ' · ' + dom().fmtBytes(context.flashTotal) + ' · page ' + dom().fmtBytes(context.pageSize) +
-        overlays + ' · source: ' + (context.source || 'settings');
+        ' · ' + dom().fmtBytes(context.flashTotal) + ' · ' + tr('Page') + ' ' + dom().fmtBytes(context.pageSize) +
+        overlays + ' · ' + tr('Layout source') + ' ' + sourceText(context.source);
     }
     model.pageModel = pageModel(model, context);
     return model;
@@ -462,7 +487,7 @@
       } else if (model.pageModel.truncated) {
         summary.textContent = 'Showing the first 16,384 pages of ' + model.pageModel.count.toLocaleString('en-US') + '. Use a larger page size or filter the range.';
       } else {
-        summary.textContent = model.pageModel.count + ' pages · hover for details · click to filter modules touching a page.';
+        summary.textContent = tr('{count} pages · hover for details · click to filter modules touching a page.', { count: model.pageModel.count });
       }
     }
     var clear = dom().$('btn-page-filter-clear');
@@ -496,11 +521,24 @@
       var to = Math.min(end, address + section.size);
       if (to <= from) return;
       var cat = section.reserved ? 'reserved' : section.ramfunc ? 'ramfunc' : section.kind === 'zi' ? 'zi' : section.kind === 'rw' ? 'rw' : 'code';
+      if (analysis.ramSpans && analysis.ramSpans.length) {
+        var region = analysis.execRegions[section.regionIndex];
+        if (!region || region.reserved || !region.size) return;
+        from = Math.max(from, region.execBase);
+        to = Math.min(to, region.execBase + region.size);
+        if (to <= from) return;
+        if (cat === 'reserved') cat = section.kind === 'zi' ? 'zi' : 'rw';
+      }
       records.push({ start: from, end: to, cat: cat, section: section, module: section.object || section.name });
     });
 
+    var spans = analysis && analysis.ramSpans || [];
+    spans.forEach(function (span) {
+      var from = Math.max(start, span.start), to = Math.min(end, span.end);
+      if (to > from) records.push({ start: from, end: to, cat: span.reserved ? 'reserved' : 'span' });
+    });
     var segments = [];
-    if (records.length) {
+    if (records.length || spans.length) {
       var boundaries = Array.from(new Set([start, end].concat(records.map(function (r) { return r.start; }), records.map(function (r) { return r.end; })))).sort(function (a, b) { return a - b; });
       for (var i = 0; i < boundaries.length - 1; i += 1) {
         var a = boundaries[i], b = boundaries[i + 1];
@@ -520,7 +558,11 @@
     } else if (analysis && analysis.totals) {
       var t = analysis.totals;
       var cursor = start;
-      [['rw', t.rw || 0, 'RW data'], ['zi', t.zi || 0, 'ZI data'], ['ramfunc', t.ramfunc || 0, 'ramfunc']].forEach(function (entry) {
+      var parts = [['rw', t.rw || 0, 'RW data'], ['zi', t.zi || 0, 'ZI data'], ['ramfunc', t.ramfunc || 0, 'ramfunc']];
+      if (Number.isFinite(t.physicalRam) && t.physicalRam !== t.ramWithRamfunc) {
+        parts = [['span', t.physicalRam, 'Total RW']];
+      }
+      parts.forEach(function (entry) {
         var size = Math.min(entry[1], end - cursor);
         if (size <= 0) return;
         segments.push({ start: cursor, end: cursor + size, cat: entry[0], modules: [entry[2]] });
@@ -532,6 +574,7 @@
   }
 
   function sramCategory(cat) {
+    if (cat === 'span') return { label: tr('Padding / other'), color: 'var(--series-5)', ink: 'dark' };
     if (cat === 'rw') return { label: 'RW data', color: 'var(--series-4)', ink: 'dark' };
     if (cat === 'zi') return { label: 'ZI / BSS', color: 'var(--series-7)', ink: 'light' };
     if (cat === 'ramfunc') return { label: 'ramfunc', color: 'var(--series-2)', ink: 'dark' };
@@ -552,6 +595,7 @@
     var categories = {};
     model.segments.forEach(function (seg) {
       var meta = sramCategory(seg.cat);
+      meta.label = tr(meta.label);
       var pct = (seg.end - seg.start) / total * 100;
       var node = dom().create('div', 'sram-seg patternable');
       node.style.left = ((seg.start - context.ramBase) / total * 100) + '%';
@@ -579,29 +623,34 @@
     if (!model.segments.length) {
       host.appendChild(dom().create('div', 'empty-hint', 'No SRAM sections are available in this map.'));
     }
-    var order = ['rw', 'zi', 'ramfunc', 'reserved', 'code', 'free'];
+    var order = ['rw', 'zi', 'ramfunc', 'span', 'reserved', 'code', 'free'];
     renderLegend(legend, Object.keys(categories).map(function (k) { return categories[k]; }).sort(function (a, b) { return order.indexOf(a.cat) - order.indexOf(b.cat); }));
 
     var usedBytes = model.segments.reduce(function (sum, seg) { return sum + (seg.cat === 'free' ? 0 : seg.end - seg.start); }, 0);
     var reservedBytes = model.segments.reduce(function (sum, seg) { return sum + (seg.cat === 'reserved' ? seg.end - seg.start : 0); }, 0);
     var firmware = Math.max(0, usedBytes - reservedBytes);
     var pct = firmware / total * 100;
+    var outside = analysis && analysis.totals && Number.isFinite(analysis.totals.physicalRam) &&
+      analysis.ramSpans && analysis.ramSpans.length && (firmware !== analysis.totals.physicalRam || reservedBytes !== analysis.totals.reservedRam);
     var meta = dom().statusMeta(pct, false);
     var badge = dom().$('sram-badge');
     if (badge) {
       badge.className = 'badge ' + meta.tone;
-      badge.textContent = meta.icon + ' ' + meta.label + ' · ' + dom().fmtPct(pct, 0) + (reservedBytes ? ' + reserve' : '');
+      badge.textContent = meta.icon + ' ' + meta.label + ' · ' + dom().fmtPct(pct, 0);
     }
     var used = dom().$('sram-used');
     var free = dom().$('sram-free');
     var ramfunc = dom().$('sram-ramfunc');
     var reserved = dom().$('sram-reserved');
-    if (used) used.textContent = dom().fmtBytes(firmware);
-    if (free) free.textContent = dom().fmtBytes(Math.max(0, total - usedBytes));
+    if (used) used.textContent = dom().fmtBytesExact(firmware);
+    if (free) free.textContent = outside ? '—' : dom().fmtBytesExact(Math.max(0, total - usedBytes));
     if (ramfunc) ramfunc.textContent = dom().fmtBytes(analysis && analysis.totals ? analysis.totals.ramfunc || 0 : 0);
     if (reserved) reserved.textContent = dom().fmtBytes(reservedBytes);
     var sub = dom().$('sram-subtitle');
-    if (sub) sub.textContent = '0x' + context.ramBase.toString(16).toUpperCase() + ' · ' + dom().fmtBytes(total) + ' · firmware ' + dom().fmtBytes(firmware) + (reservedBytes ? ' · reserved ' + dom().fmtBytes(reservedBytes) : '');
+    var source = context.ramBaseSource && context.ramBaseSource !== context.ramSource
+      ? context.ramBaseSource + ' / ' + context.ramSource : context.ramSource;
+    if (sub) sub.textContent = dom().hex(context.ramBase, 8) + ' · ' + dom().fmtBytes(total) +
+      ' · ' + tr('Layout source') + ' ' + sourceText(source) + (outside ? ' · ' + tr('Some regions fall outside this view') : '');
   }
 
   /* ---------------------------------------------------------------------- */
@@ -682,7 +731,7 @@
       card.appendChild(head);
       var detail = dom().create('div', 'region-detail');
       detail.appendChild(dom().create('span', '', (region.type === 'load' ? 'Load' : region.type === 'exec' ? 'Exec' : 'Memory') + ' · ' + dom().hex(region.base || 0, 8)));
-      detail.appendChild(dom().create('span', '', dom().fmtBytes(used) + ' / ' + (max ? dom().fmtBytes(max) : '—')));
+      detail.appendChild(dom().create('span', '', dom().fmtBytesExact(used) + ' / ' + (max ? dom().fmtBytesExact(max) : '—')));
       card.appendChild(detail);
       var meter = dom().create('div', 'region-meter');
       var fill = dom().create('div', 'region-meter-fill ' + meta.tone);
@@ -692,13 +741,13 @@
       var metaLine = dom().create('div', 'region-meta');
       if (reserved) metaLine.textContent = tr('Fixed reservation (not reported as a tight-memory alert)');
       else if (!max) metaLine.textContent = tr('No maximum size in the map');
-      else metaLine.textContent = tr('{pct} used · {free} headroom', { pct: dom().fmtPct(pct), free: dom().fmtBytes(Math.max(0, max - used)) });
+      else metaLine.textContent = tr('{pct} used · {free} region headroom', { pct: dom().fmtPct(pct), free: dom().fmtBytes(Math.max(0, max - used)) });
       card.appendChild(metaLine);
       card.addEventListener('mousemove', function (event) {
         dom().showTip(event, region.name || 'Region', [
           { label: 'Type', value: region.type === 'load' ? 'Load region' : region.type === 'exec' ? 'Execution region' : 'Memory region' },
           { label: 'Base', value: dom().hex(region.base || 0) },
-          { label: 'Load base', value: region.loadBase ? dom().hex(region.loadBase) : '—' },
+          { label: 'Load base', value: Number.isFinite(region.loadBase) ? dom().hex(region.loadBase) : '—' },
           { label: 'Used', value: dom().fmtBytes(used) },
           { label: 'Max', value: max ? dom().fmtBytes(max) : '—' },
           { label: 'Utilization', value: max ? dom().fmtPct(pct) : '—' },
@@ -715,7 +764,7 @@
     dom().clear(host);
     if (legendHost) dom().clear(legendHost);
     var sum = parts.reduce(function (acc, p) { return acc + p.value; }, 0);
-    if (totalHost) totalHost.textContent = sum ? dom().fmtBytes(sum) : '—';
+    if (totalHost) totalHost.textContent = sum ? dom().fmtBytesExact(sum) : '—';
     if (!sum) {
       host.appendChild(dom().create('span', 'empty-hint', 'No component totals available.'));
       return;
@@ -740,7 +789,7 @@
         var sw = dom().create('span', 'legend-swatch');
         sw.style.background = part.color;
         item.appendChild(sw);
-        item.appendChild(dom().create('span', '', part.label));
+        item.appendChild(dom().create('span', '', tr(part.label)));
         item.appendChild(dom().create('span', 'legend-value', dom().fmtBytes(part.value)));
         legendHost.appendChild(item);
       }
@@ -755,17 +804,21 @@
       [
         { label: 'Code', value: t.code || 0, color: 'var(--series-1)' },
         { label: 'RO data', value: t.ro || 0, color: 'var(--series-3)' },
-        { label: 'RW data', value: t.rw || 0, color: 'var(--series-4)' }
-      ]
-    );
-    composition(
-      dom().$('ram-composition'), dom().$('ram-legend'), dom().$('ram-comp-total'),
-      [
         { label: 'RW data', value: t.rw || 0, color: 'var(--series-4)' },
-        { label: 'ZI data', value: t.zi || 0, color: 'var(--series-7)' },
-        { label: 'ramfunc', value: t.ramfunc || 0, color: 'var(--series-2)' }
+        { label: tr('Padding / other'), value: t.componentRom ? Math.max(0, t.rom - t.componentRom) : 0, color: 'var(--series-5)' }
       ]
     );
+    var parts = [
+      { label: 'RW data', value: t.rw || 0, color: 'var(--series-4)' },
+      { label: 'ZI data', value: t.zi || 0, color: 'var(--series-7)' },
+      { label: 'ramfunc', value: t.ramfunc || 0, color: 'var(--series-2)' },
+      { label: tr('Padding / other'), value: t.ramWithRamfunc ? Math.max(0, EMV.ramUsage(t) - t.ramWithRamfunc) : 0, color: 'var(--series-5)' }
+    ];
+    if (Number.isFinite(t.physicalRam) && t.ramWithRamfunc > t.physicalRam) {
+      // An aggregate may include reservations or overlapping contributions.
+      parts = [{ label: tr('Firmware'), value: t.physicalRam, color: 'var(--series-7)' }];
+    }
+    composition(dom().$('ram-composition'), dom().$('ram-legend'), dom().$('ram-comp-total'), parts);
   }
 
   function renderSummary(state) {
@@ -779,13 +832,24 @@
     var flashPct = context.flashTotal ? usage.flashUsed / context.flashTotal * 100 : 0;
     var ramPct = context.ramTotal ? usage.ramUsed / context.ramTotal * 100 : 0;
     var reported = a && a.reported ? a.reported : {};
+    var exact = dom().fmtBytesExact;
+    var romMeta = 'Code + RO + RW';
+    if (Number.isFinite(reported.ro) && Number.isFinite(reported.rom)) {
+      romMeta = 'RO ' + exact(reported.ro);
+      if (!t.compressed && reported.rom >= reported.ro) romMeta += ' + RW ' + exact(reported.rom - reported.ro);
+    }
+    var ramMeta = a && a.ramSpans && a.ramSpans.length ? tr('Execution spans incl. padding') : 'RW + ZI + ramfunc';
+    if (Number.isFinite(reported.rw)) {
+      ramMeta += ' · ' + tr('Raw RW') + ' ' + exact(reported.rw);
+    }
     var cards = [
       { label: 'Flash used', value: dom().fmtBytes(usage.flashUsed), meta: tr('{pct} of {total}', { pct: dom().fmtPct(flashPct), total: dom().fmtBytes(context.flashTotal) }), tone: flashPct >= 95 ? 'tight' : '' },
       { label: 'SRAM used', value: dom().fmtBytes(usage.ramUsed), meta: tr('{pct} of {total}', { pct: dom().fmtPct(ramPct), total: dom().fmtBytes(context.ramTotal) }), tone: ramPct >= 95 ? 'tight' : '' },
-      { label: 'ROM total', value: dom().fmtBytes(t.rom || 0), meta: 'Code + RO + RW' + (reported.rom ? ' · map ' + dom().fmtBytes(reported.rom) : ''), tone: '' },
-      { label: 'RAM total', value: dom().fmtBytes(t.ramWithRamfunc || t.ram || 0), meta: 'RW + ZI + ramfunc' + (reported.rw ? ' · map ' + dom().fmtBytes(reported.rw) : ''), tone: '' },
+      { label: 'ROM total', value: exact(t.rom), meta: romMeta, tone: '' },
+      { label: 'RAM total', value: exact(EMV.ramUsage(t)), meta: ramMeta, tone: '' },
       { label: 'ramfunc', value: dom().fmtBytes(t.ramfunc || 0), meta: 'RAM-executed code image', tone: '' },
-      { label: 'Compressed image', value: dom().fmtBytes(t.compressed || 0), meta: t.compressed ? 'COMPRESSED load size' : 'No compressed load region', tone: '' }
+      t.compressed ? { label: 'Compressed image', value: exact(t.compressed), meta: 'COMPRESSED load size' } :
+        { label: 'Reserved', value: Number.isFinite(t.reservedRam) ? exact(t.reservedRam) : '—', meta: tr('Excluded from firmware') }
     ];
     cards.forEach(function (card) {
       var node = dom().create('div', 'stat-card');

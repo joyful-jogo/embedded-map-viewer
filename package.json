@@ -2,7 +2,7 @@
   "name": "embedded-map-viewer",
   "displayName": "Embedded Map Viewer",
   "description": "Offline, zero-dependency visual analyzer for ARMCC/ARMCLANG and GNU LD firmware map files: whole-chip flash map, page heatmap, treemap, icicle, charts, diff and source navigation.",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "publisher": "embedded-tools",
   "license": "MIT",
   "engines": {
@@ -63,7 +63,8 @@
     "onCommand:embeddedMapViewer.openText",
     "onCommand:embeddedMapViewer.compareWorkspace",
     "onCommand:embeddedMapViewer.refresh",
-    "onCustomEditor:embeddedMapViewer.map"
+    "onCustomEditor:embeddedMapViewer.map",
+    "onCommand:embeddedMapViewer.feedback"
   ],
   "contributes": {
     "commands": [
@@ -96,6 +97,12 @@
         "title": "%command.compareWorkspace%",
         "category": "Embedded Map Viewer",
         "icon": "$(files)"
+      },
+      {
+        "command": "embeddedMapViewer.feedback",
+        "title": "%command.feedback%",
+        "category": "Embedded Map Viewer",
+        "icon": "$(comment-discussion)"
       }
     ],
     "menus": {
@@ -147,7 +154,7 @@
           "default": 128,
           "minimum": 1,
           "maximum": 1048576,
-          "description": "Fallback flash capacity in KiB. A valid linker-script / map region, or the in-page selector, takes precedence when auto detection is enabled."
+          "description": "Flash capacity in KiB. Set explicitly to override linker bounds. Reset for automatic detection. The dashboard selector takes precedence."
         },
         "embeddedMapViewer.flashBaseHex": {
           "type": "string",
@@ -182,14 +189,14 @@
           "default": 32,
           "minimum": 1,
           "maximum": 1048576,
-          "description": "Fallback SRAM capacity in KiB. A valid linker-script / map region, or the in-page selector, takes precedence when auto detection is enabled."
+          "description": "SRAM capacity in KiB. Set explicitly to override linker bounds. Reset for automatic detection. The dashboard selector takes precedence."
         },
         "embeddedMapViewer.ramBaseHex": {
           "type": "string",
-          "default": "0x20000000",
-          "pattern": "^0[xX][0-9a-fA-F]+$",
+          "default": "auto",
+          "pattern": "^(auto|0[xX][0-9a-fA-F]+)$",
           "patternErrorMessage": "Use a hexadecimal address such as 0x20000000.",
-          "description": "SRAM base address used by the physical SRAM and region views."
+          "description": "SRAM base address. Auto uses the detected region origin and falls back to 0x20000000."
         },
         "embeddedMapViewer.customPartitions": {
           "type": "array",
